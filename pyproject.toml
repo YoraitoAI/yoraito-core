@@ -1,0 +1,31 @@
+[project]
+name = "yoraito-core"
+version = "0.1.0.dev0"
+description = "Shared foundation for Yoraito's local-first finance tools: secrets, local API guard, snapshot storage, normalized ledger, connectors."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "cryptography>=42",
+    "duckdb>=1.1",
+    "httpx>=0.27",
+    "keyring>=25",
+    "pyarrow>=16",
+    "starlette>=0.37",
+]
+
+[project.optional-dependencies]
+exchange = ["uvicorn>=0.30"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yoraito_core"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

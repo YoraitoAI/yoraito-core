@@ -1,0 +1,36 @@
+{
+  "Header": {
+    "ReportName": "TrialBalance",
+    "Option": [{"Name": "NoReportData", "Value": "false"}],
+    "DateMacro": "",
+    "ReportBasis": "Accrual",
+    "StartPeriod": "2026-01-01",
+    "Currency": "USD",
+    "EndPeriod": "2026-10-31",
+    "Time": "2026-11-06T02:11:07-08:00"
+  },
+  "Rows": {
+    "Row": [
+      {"ColData": [{"id": "35", "value": "Checking"}, {"value": "48150.25"}, {"value": ""}]},
+      {"ColData": [{"id": "84", "value": "Accounts Receivable (A/R)"}, {"value": "12400.00"}, {"value": ""}]},
+      {"ColData": [{"id": "33", "value": "Accounts Payable (A/P)"}, {"value": ""}, {"value": "6320.10"}]},
+      {"ColData": [{"id": "61", "value": "Owner's Equity"}, {"value": ""}, {"value": "30000.00"}]},
+      {"ColData": [{"id": "1", "value": "Services"}, {"value": ""}, {"value": "61230.15"}]},
+      {"ColData": [{"id": "7", "value": "Rent or Lease"}, {"value": "24000.00"}, {"value": ""}]},
+      {"ColData": [{"id": "13", "value": "Meals and Entertainment"}, {"value": "1,000.00"}, {"value": ""}]},
+      {"ColData": [{"id": "90", "value": "Old Equipment (inactive)"}, {"value": "12000.00"}, {"value": ""}]},
+      {
+        "group": "GrandTotal",
+        "type": "Section",
+        "Summary": {"ColData": [{"value": "TOTAL"}, {"value": "97550.25"}, {"value": "97550.25"}]}
+      }
+    ]
+  },
+  "Columns": {
+    "Column": [
+      {"ColType": "Account", "ColTitle": ""},
+      {"ColType": "Money", "ColTitle": "Debit"},
+      {"ColType": "Money", "ColTitle": "Credit"}
+    ]
+  }
+}

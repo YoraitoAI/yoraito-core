@@ -1,0 +1,10 @@
+{"QueryResponse": {"Account": [
+  {"Id": "35", "Name": "Checking", "FullyQualifiedName": "Checking", "AcctNum": "1000", "AccountType": "Bank", "Classification": "Asset", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "84", "Name": "Accounts Receivable (A/R)", "FullyQualifiedName": "Accounts Receivable (A/R)", "AcctNum": "1200", "AccountType": "Accounts Receivable", "Classification": "Asset", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "33", "Name": "Accounts Payable (A/P)", "FullyQualifiedName": "Accounts Payable (A/P)", "AcctNum": "2000", "AccountType": "Accounts Payable", "Classification": "Liability", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "61", "Name": "Owner's Equity", "FullyQualifiedName": "Owner's Equity", "AcctNum": "3000", "AccountType": "Equity", "Classification": "Equity", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "1", "Name": "Services", "FullyQualifiedName": "Services", "AcctNum": "4000", "AccountType": "Income", "Classification": "Revenue", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "7", "Name": "Rent or Lease", "FullyQualifiedName": "Rent or Lease", "AcctNum": "6100", "AccountType": "Expense", "Classification": "Expense", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "13", "Name": "Meals and Entertainment", "FullyQualifiedName": "Travel:Meals and Entertainment", "AcctNum": "6200", "AccountType": "Expense", "Classification": "Expense", "Active": true, "CurrencyRef": {"value": "USD"}},
+  {"Id": "90", "Name": "Old Equipment", "FullyQualifiedName": "Old Equipment", "AcctNum": "1500", "AccountType": "Fixed Asset", "Classification": "Asset", "Active": false, "CurrencyRef": {"value": "USD"}}
+], "startPosition": 1, "maxResults": 8}, "time": "2026-11-06T02:11:07.000-08:00"}

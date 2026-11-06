@@ -12,6 +12,20 @@ Yoraito Core provides the common building blocks used across all Yoraito micro-s
 - **Evidence trail** — hash, lineage, audit
 - **Skills (SKILL.md)** — workflow instructions for AI agents
 
+## What is in the package today
+
+| Module | Purpose |
+|---|---|
+| `yoraito_core.storage`, `yoraito_core.ledger` | Parquet snapshots per tenant and dataset, queried with DuckDB; trial balance diff; normalized `trial_balance` and `general_ledger` schemas with `DECIMAL(18,4)` amounts and a `source_ref` on every row |
+| `yoraito_core.secretstore` | OS keychain (macOS Keychain, Windows Credential Manager, Secret Service), splitting values Windows cannot hold in one entry |
+| `yoraito_core.installkey`, `yoraito_core.localapi` | Per-install key and request guard for a tool's API on 127.0.0.1 (Host allowlist, Origin check, no CORS) |
+| `yoraito_core.oauth` | OAuth `state`, PKCE, single-use pending logins, sealed token handoff |
+| `yoraito_core.ratelimit` | Per-account client-side rate limiting |
+| `yoraito_core.connectors.quickbooks` | QuickBooks Online: hosted and bring-your-own login, token vault, paged queries, change data capture, reports, trial balance pull |
+| `yoraito_core.exchange` | The hosted token exchange for Yoraito's Intuit app (stateless; never sees ledger data) |
+
+MCP, AI agent and evidence-pack modules come next. The design notes and the spike they came from are in `yoraito-sync/spike/SPIKE.md`.
+
 ## License
 
 MIT
@@ -21,9 +35,12 @@ MIT
 ```bash
 git clone https://github.com/YoraitoAI/yoraito-core.git
 cd yoraito-core
+uv sync
+uv run pytest tests/test_storage.py
 ```
+
+Requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 
 ## Contributing
 
 See CONTRIBUTING.md for guidelines.
-

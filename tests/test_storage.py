@@ -1,0 +1,69 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from yoraito_core.ledger import to_table, trial_balance_totals
+from yoraito_core.storage import SnapshotStore
+
+
+def tb_rows(checking: str = "100.00", rent: str = "50.00") -> list[dict]:
+    base = {"tenant_id": "demo", "source_system": "quickbooks", "as_of": date(2026, 10, 31), "currency": "USD"}
+    return [
+        {**base, "account_id": "35", "account_name": "Checking", "debit": Decimal(checking), "credit": Decimal(0),
+         "source_ref": "qbo:test#row=1"},
+        {**base, "account_id": "7", "account_name": "Rent", "debit": Decimal(rent), "credit": Decimal(0),
+         "source_ref": "qbo:test#row=2"},
+        {**base, "account_id": "61", "account_name": "Equity", "debit": Decimal(0),
+         "credit": Decimal(checking) + Decimal(rent), "source_ref": "qbo:test#row=3"},
+    ]
+
+
+def test_write_read_and_dedupe(tmp_path):
+    store = SnapshotStore(tmp_path)
+    first, created = store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {"as_of": "2026-10-31"})
+    assert created and first.row_count == 3
+    again, created_again = store.write("demo", "trial_balance", to_table("trial_balance", list(reversed(tb_rows()))),
+                                       {"as_of": "2026-10-31"})
+    assert not created_again and again.snapshot_id == first.snapshot_id
+    info, table = store.read("demo", "trial_balance")
+    assert info.snapshot_id == first.snapshot_id
+    assert trial_balance_totals(table) == (Decimal("150.0000"), Decimal("150.0000"))
+    assert store.tenants() == ["demo"]
+
+
+def test_new_content_new_snapshot_and_diff(tmp_path):
+    store = SnapshotStore(tmp_path)
+    a, _ = store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {},
+                       now=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    b, created = store.write("demo", "trial_balance", to_table("trial_balance", tb_rows(rent="75.00")), {},
+                             now=datetime(2026, 11, 2, tzinfo=timezone.utc))
+    assert created and a.snapshot_id != b.snapshot_id
+    assert [s.snapshot_id for s in store.snapshots("demo", "trial_balance")] == [a.snapshot_id, b.snapshot_id]
+    _, old = store.read("demo", "trial_balance", a.snapshot_id)
+    assert old.num_rows == 3
+    diff = {d["account_id"]: d for d in store.diff_trial_balance("demo", a.snapshot_id, b.snapshot_id)}
+    assert set(diff) == {"7", "61"}
+    assert diff["7"]["delta"] == Decimal("25.0000")
+    assert diff["61"]["delta"] == Decimal("-25.0000")
+
+
+def test_query_runs_on_one_snapshot(tmp_path):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    result = store.query("SELECT sum(debit) AS d FROM t WHERE account_id <> ?", "demo", "trial_balance", params=["7"])
+    assert result.column("d").to_pylist() == [Decimal("100.0000")]
+
+
+@pytest.mark.parametrize("tenant", ["../etc", "a/b", "", ".."])
+def test_rejects_path_tricks(tmp_path, tenant):
+    store = SnapshotStore(tmp_path)
+    with pytest.raises(ValueError):
+        store.write(tenant, "trial_balance", to_table("trial_balance", tb_rows()), {})
+
+
+def test_required_columns_enforced():
+    rows = tb_rows()
+    rows[0]["account_name"] = None
+    with pytest.raises(ValueError, match="account_name"):
+        to_table("trial_balance", rows)
