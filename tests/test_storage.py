@@ -67,3 +67,50 @@ def test_required_columns_enforced():
     rows[0]["account_name"] = None
     with pytest.raises(ValueError, match="account_name"):
         to_table("trial_balance", rows)
+
+
+def test_partitions_replace_only_their_own_month(tmp_path):
+    store = SnapshotStore(tmp_path)
+    sep = tb_rows(checking="100.00")
+    oct_ = tb_rows(checking="200.00")
+    store.write("demo", "trial_balance", to_table("trial_balance", sep), {"m": 9}, partition="2026-09",
+                now=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    store.write("demo", "trial_balance", to_table("trial_balance", oct_), {"m": 10}, partition="2026-10",
+                now=datetime(2026, 11, 1, 1, tzinfo=timezone.utc))
+    infos, table = store.read_current("demo", "trial_balance")
+    assert [i.partition for i in infos] == ["2026-09", "2026-10"]
+    assert table.num_rows == 6
+    # October again, with different content: September is untouched.
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows(checking="300.00")), {"m": 10},
+                partition="2026-10", now=datetime(2026, 11, 2, tzinfo=timezone.utc))
+    infos, table = store.read_current("demo", "trial_balance")
+    assert len(infos) == 2 and table.num_rows == 6
+    checking = sorted(v for v, a in zip(table.column("debit").to_pylist(), table.column("account_id").to_pylist())
+                      if a == "35")
+    assert checking == [Decimal("100.0000"), Decimal("300.0000")]
+    assert store.latest("demo", "trial_balance") is None  # no unpartitioned snapshot
+    assert store.latest("demo", "trial_balance", "2026-09").params == {"m": 9}
+    total = store.query("SELECT sum(debit) AS d FROM t WHERE account_id = '35'", "demo", "trial_balance")
+    assert total.column("d").to_pylist() == [Decimal("400.0000")]
+
+
+def test_sql_joins_datasets(tmp_path):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    master = [{"tenant_id": "demo", "source_system": "quickbooks", "entity_type": "Account", "entity_id": "35",
+               "name": "Checking", "record_json": "{}", "source_ref": "qbo:Account/35"}]
+    store.write("demo", "master_data", to_table("master_data", master), {}, partition="Account")
+    result = store.sql("demo", "SELECT m.name, t.debit FROM trial_balance t JOIN master_data m "
+                               "ON m.entity_id = t.account_id WHERE m.entity_type = ?", ["Account"])
+    assert result.to_pylist() == [{"name": "Checking", "debit": Decimal("100.0000")}]
+
+
+def test_read_current_of_empty_dataset(tmp_path):
+    infos, table = SnapshotStore(tmp_path).read_current("demo", "general_ledger")
+    assert infos == [] and table.num_rows == 0
+
+
+def test_bad_partition_name(tmp_path):
+    with pytest.raises(ValueError):
+        SnapshotStore(tmp_path).write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {},
+                                      partition="../x")

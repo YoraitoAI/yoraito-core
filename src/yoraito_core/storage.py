@@ -3,15 +3,20 @@
 Layout under the storage root::
 
     tenants/<tenant_id>/<dataset>/<snapshot_id>.parquet
+    tenants/<tenant_id>/<dataset>/<partition>/<snapshot_id>.parquet
     tenants/<tenant_id>/snapshots.jsonl        # one line per snapshot
 
 Each sync writes a new snapshot instead of overwriting, so any earlier
 version can be read back, compared, or cited as evidence. A sync whose content
 is identical to the latest snapshot does not create a new one.
 
-The PRD sketched ``tenants/{tenant_id}/{year}.parquet``. Snapshot files keep
-that idea (Parquet per tenant) and add history. A general ledger can be
-partitioned by year inside a snapshot when it gets large.
+Large datasets are partitioned: the general ledger by month, reports by the
+parameters they were run with. Each partition has its own snapshot history,
+so re-pulling one changed month leaves the other months alone. The current
+state of a dataset is the latest snapshot of every partition.
+
+The PRD sketched ``tenants/{tenant_id}/{year}.parquet``. This keeps Parquet
+per tenant and adds history and partitions.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ class SnapshotInfo:
     row_count: int
     content_hash: str
     params: dict
+    partition: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -78,8 +84,13 @@ class SnapshotStore:
     def _tenant_dir(self, tenant_id: str) -> Path:
         return self.root / "tenants" / _check_id("tenant_id", tenant_id)
 
-    def _file(self, tenant_id: str, dataset: str, snapshot_id: str) -> Path:
-        return self._tenant_dir(tenant_id) / _check_id("dataset", dataset) / f"{_check_id('snapshot_id', snapshot_id)}.parquet"
+    def _dataset_dir(self, tenant_id: str, dataset: str, partition: str | None) -> Path:
+        path = self._tenant_dir(tenant_id) / _check_id("dataset", dataset)
+        return path / _check_id("partition", partition) if partition is not None else path
+
+    def _path(self, info: SnapshotInfo) -> Path:
+        return (self._dataset_dir(info.tenant_id, info.dataset, info.partition)
+                / f"{_check_id('snapshot_id', info.snapshot_id)}.parquet")
 
     def tenants(self) -> list[str]:
         base = self.root / "tenants"
@@ -99,9 +110,16 @@ class SnapshotStore:
                     out.append(info)
         return out
 
-    def latest(self, tenant_id: str, dataset: str) -> SnapshotInfo | None:
-        snaps = self.snapshots(tenant_id, dataset)
+    def latest(self, tenant_id: str, dataset: str, partition: str | None = None) -> SnapshotInfo | None:
+        snaps = [s for s in self.snapshots(tenant_id, dataset) if s.partition == partition]
         return snaps[-1] if snaps else None
+
+    def current(self, tenant_id: str, dataset: str) -> list[SnapshotInfo]:
+        """The latest snapshot of each partition (one item for an unpartitioned dataset)."""
+        latest: dict[str | None, SnapshotInfo] = {}
+        for info in self.snapshots(tenant_id, dataset):
+            latest[info.partition] = info
+        return [latest[k] for k in sorted(latest, key=lambda k: (k is not None, k or ""))]
 
     def get(self, tenant_id: str, dataset: str, snapshot_id: str) -> SnapshotInfo:
         for info in self.snapshots(tenant_id, dataset):
@@ -110,59 +128,88 @@ class SnapshotStore:
         raise KeyError(snapshot_id)
 
     def write(self, tenant_id: str, dataset: str, table: pa.Table, params: dict | None = None,
-              now: datetime | None = None) -> tuple[SnapshotInfo, bool]:
-        """Store ``table`` as a new snapshot. Returns ``(info, created)``."""
+              now: datetime | None = None, partition: str | None = None) -> tuple[SnapshotInfo, bool]:
+        """Store ``table`` as a new snapshot of ``partition``. Returns ``(info, created)``."""
         schema = DATASETS[dataset]
         if not table.schema.equals(schema):
             table = table.cast(schema)
+        if partition is not None:
+            _check_id("partition", partition)
         digest = content_hash(table)
         with self._lock:
-            latest = self.latest(tenant_id, dataset)
+            latest = self.latest(tenant_id, dataset, partition)
             if latest is not None and latest.content_hash == digest and latest.params == (params or {}):
                 return latest, False
             now = now or datetime.now(timezone.utc)
-            snapshot_id = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{digest[:8]}"
-            path = self._file(tenant_id, dataset, snapshot_id)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".parquet.tmp")
-            pq.write_table(table, tmp, compression="snappy")
-            tmp.replace(path)
             info = SnapshotInfo(
-                snapshot_id=snapshot_id,
+                snapshot_id=f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{digest[:8]}",
                 tenant_id=tenant_id,
                 dataset=dataset,
                 created_at=now.isoformat(),
                 row_count=table.num_rows,
                 content_hash=digest,
                 params=params or {},
+                partition=partition,
             )
+            path = self._path(info)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".parquet.tmp")
+            pq.write_table(table, tmp, compression="snappy")
+            tmp.replace(path)
             with (self._tenant_dir(tenant_id) / "snapshots.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(info.to_dict(), sort_keys=True) + "\n")
             return info, True
 
-    def read(self, tenant_id: str, dataset: str, snapshot_id: str | None = None) -> tuple[SnapshotInfo, pa.Table]:
-        info = self.get(tenant_id, dataset, snapshot_id) if snapshot_id else self.latest(tenant_id, dataset)
+    def read(self, tenant_id: str, dataset: str, snapshot_id: str | None = None,
+             partition: str | None = None) -> tuple[SnapshotInfo, pa.Table]:
+        info = self.get(tenant_id, dataset, snapshot_id) if snapshot_id else self.latest(tenant_id, dataset, partition)
         if info is None:
             raise KeyError(f"no {dataset} snapshot for {tenant_id}")
-        return info, pq.read_table(self._file(tenant_id, dataset, info.snapshot_id))
+        return info, pq.read_table(self._path(info))
+
+    def read_current(self, tenant_id: str, dataset: str) -> tuple[list[SnapshotInfo], pa.Table]:
+        """All partitions of a dataset at their latest snapshot, as one table."""
+        infos = self.current(tenant_id, dataset)
+        if not infos:
+            return [], DATASETS[dataset].empty_table()
+        return infos, pa.concat_tables([pq.read_table(self._path(i)) for i in infos])
 
     def query(self, sql: str, tenant_id: str, dataset: str, snapshot_id: str | None = None,
               params: list | None = None) -> pa.Table:
-        """Run SQL against one snapshot, exposed to the query as the view ``t``."""
-        info, _ = self.read(tenant_id, dataset, snapshot_id)
-        path = self._file(tenant_id, dataset, info.snapshot_id)
+        """Run SQL against one snapshot (or, without ``snapshot_id``, the
+        dataset's current state), exposed to the query as the view ``t``."""
+        if snapshot_id:
+            paths = [str(self._path(self.get(tenant_id, dataset, snapshot_id)))]
+        else:
+            paths = [str(self._path(i)) for i in self.current(tenant_id, dataset)]
+            if not paths:
+                raise KeyError(f"no {dataset} snapshot for {tenant_id}")
         con = duckdb.connect()
         try:
             # DDL cannot take prepared parameters, so the view comes from the relation API.
-            con.read_parquet(str(path)).create_view("t")
+            con.read_parquet(paths).create_view("t")
+            return _arrow(con.sql(sql, params=params or None))
+        finally:
+            con.close()
+
+    def sql(self, tenant_id: str, sql: str, params: list | None = None) -> pa.Table:
+        """Run SQL across a tenant's datasets. Each dataset with data is a view
+        of its current state, named after the dataset (``general_ledger``,
+        ``master_data``, ...)."""
+        con = duckdb.connect()
+        try:
+            for dataset in DATASETS:
+                paths = [str(self._path(i)) for i in self.current(tenant_id, dataset)]
+                if paths:
+                    con.read_parquet(paths).create_view(dataset)
             return _arrow(con.sql(sql, params=params or None))
         finally:
             con.close()
 
     def diff_trial_balance(self, tenant_id: str, from_snapshot: str, to_snapshot: str) -> list[dict]:
         """Accounts whose debit or credit changed between two snapshots."""
-        a = self._file(tenant_id, "trial_balance", self.get(tenant_id, "trial_balance", from_snapshot).snapshot_id)
-        b = self._file(tenant_id, "trial_balance", self.get(tenant_id, "trial_balance", to_snapshot).snapshot_id)
+        a = self._path(self.get(tenant_id, "trial_balance", from_snapshot))
+        b = self._path(self.get(tenant_id, "trial_balance", to_snapshot))
         con = duckdb.connect()
         try:
             rows = con.execute(

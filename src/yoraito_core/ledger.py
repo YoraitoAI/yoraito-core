@@ -1,9 +1,21 @@
-"""The normalized ledger tables every Yoraito tool reads.
+"""The normalized tables every Yoraito tool reads.
 
-``GENERAL_LEDGER`` follows the PRD's ``general_ledger`` table and adds the
-dimensions and currency fields QuickBooks needs (class, location, department,
-foreign amount and rate). ``TRIAL_BALANCE`` is one row per account per as-of
-date, as the source reports it.
+``general_ledger``
+    The PRD's ``general_ledger`` table plus the dimensions and currency fields
+    QuickBooks has (class, location, contact, transaction currency and rate).
+    Amounts are in the company's home currency, so they always add up; the
+    transaction's own currency and exchange rate are kept beside them.
+``trial_balance``
+    One row per account per as-of date, as the source reports it.
+``master_data``
+    Name lists (accounts, customers, vendors, employees, items, classes,
+    locations, terms, payment methods, tax codes and rates, company info): key
+    fields typed, the full source record kept as JSON.
+``budget``
+    One row per budget, account, period and dimension.
+``report_cells``
+    Any source report in long form: one row per report row and column, with
+    the row's section path. Templates pivot it back into a layout.
 
 Every row carries ``source_ref``: where the value came from in the source
 system (report and row, or entity and id). Lineage and evidence build on it.
@@ -54,8 +66,8 @@ GENERAL_LEDGER = pa.schema(
         pa.field("credit", AMOUNT, nullable=False),
         pa.field("amount", AMOUNT, nullable=False),
         pa.field("currency", pa.string(), nullable=False),
+        pa.field("transaction_currency", pa.string()),
         pa.field("exchange_rate", pa.decimal128(18, 8)),
-        pa.field("home_amount", AMOUNT),
         pa.field("entity_name", pa.string(), nullable=False),
         pa.field("contact_type", pa.string()),
         pa.field("contact_id", pa.string()),
@@ -65,8 +77,73 @@ GENERAL_LEDGER = pa.schema(
         pa.field("location_id", pa.string()),
         pa.field("location_name", pa.string()),
         pa.field("memo", pa.string()),
+        pa.field("is_adjustment", pa.bool_()),
         pa.field("is_deleted", pa.bool_(), nullable=False),
         pa.field("updated_at", pa.timestamp("us", tz="UTC")),
+        pa.field("source_ref", pa.string(), nullable=False),
+    ]
+)
+
+MASTER_DATA = pa.schema(
+    [
+        pa.field("tenant_id", pa.string(), nullable=False),
+        pa.field("source_system", pa.string(), nullable=False),
+        pa.field("entity_type", pa.string(), nullable=False),
+        pa.field("entity_id", pa.string(), nullable=False),
+        pa.field("name", pa.string()),
+        pa.field("fully_qualified_name", pa.string()),
+        pa.field("code", pa.string()),
+        pa.field("active", pa.bool_()),
+        pa.field("parent_id", pa.string()),
+        pa.field("updated_at", pa.timestamp("us", tz="UTC")),
+        pa.field("record_json", pa.string(), nullable=False),
+        pa.field("source_ref", pa.string(), nullable=False),
+    ]
+)
+
+BUDGET = pa.schema(
+    [
+        pa.field("tenant_id", pa.string(), nullable=False),
+        pa.field("source_system", pa.string(), nullable=False),
+        pa.field("budget_id", pa.string(), nullable=False),
+        pa.field("budget_name", pa.string()),
+        pa.field("budget_type", pa.string()),
+        pa.field("entry_type", pa.string()),
+        pa.field("active", pa.bool_()),
+        pa.field("period_date", pa.date32(), nullable=False),
+        pa.field("account_id", pa.string(), nullable=False),
+        pa.field("account_name", pa.string()),
+        pa.field("class_id", pa.string()),
+        pa.field("location_id", pa.string()),
+        pa.field("customer_id", pa.string()),
+        pa.field("amount", AMOUNT, nullable=False),
+        pa.field("source_ref", pa.string(), nullable=False),
+    ]
+)
+
+REPORT_CELLS = pa.schema(
+    [
+        pa.field("tenant_id", pa.string(), nullable=False),
+        pa.field("source_system", pa.string(), nullable=False),
+        pa.field("report_name", pa.string(), nullable=False),
+        pa.field("report_key", pa.string(), nullable=False),
+        pa.field("start_date", pa.date32()),
+        pa.field("end_date", pa.date32()),
+        pa.field("basis", pa.string()),
+        pa.field("currency", pa.string()),
+        pa.field("row_index", pa.int32(), nullable=False),
+        pa.field("row_kind", pa.string(), nullable=False),  # "data" or "summary"
+        pa.field("row_group", pa.string()),
+        pa.field("row_path", pa.string()),
+        pa.field("row_label", pa.string()),
+        pa.field("row_ref", pa.string()),
+        pa.field("column_index", pa.int32(), nullable=False),
+        pa.field("column_key", pa.string()),
+        pa.field("column_title", pa.string()),
+        pa.field("column_start", pa.date32()),  # period a column covers (monthly P&L etc.)
+        pa.field("column_end", pa.date32()),
+        pa.field("value_text", pa.string()),
+        pa.field("value_amount", AMOUNT),
         pa.field("source_ref", pa.string(), nullable=False),
     ]
 )
@@ -74,6 +151,9 @@ GENERAL_LEDGER = pa.schema(
 DATASETS: dict[str, pa.Schema] = {
     "trial_balance": TRIAL_BALANCE,
     "general_ledger": GENERAL_LEDGER,
+    "master_data": MASTER_DATA,
+    "budget": BUDGET,
+    "report_cells": REPORT_CELLS,
 }
 
 

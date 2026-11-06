@@ -35,3 +35,18 @@ def parse_amount(value: object) -> Decimal:
     if not amount.is_finite():
         raise ValueError(f"not an amount: {value!r}")
     return (-amount if negative else amount).quantize(SCALE)
+
+
+def parse_json_amount(value: object) -> Decimal:
+    """Parse an amount a source API sent as a JSON number (QuickBooks entities do).
+
+    ``json`` hands those over as ``float``. ``repr`` of a float is the shortest
+    decimal that reads back as the same float, which for amounts with up to 15
+    significant digits is exactly the text the API sent, so no binary error
+    gets in. Text and ints go through :func:`parse_amount`.
+    """
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError(f"not an amount: {value!r}")
+        return Decimal(repr(value)).quantize(SCALE)
+    return parse_amount(value)
