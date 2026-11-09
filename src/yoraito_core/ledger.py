@@ -62,6 +62,8 @@ GENERAL_LEDGER = pa.schema(
         pa.field("account_name", pa.string(), nullable=False),
         pa.field("account_type", pa.string(), nullable=False),
         pa.field("account_sub_type", pa.string()),
+        # Asset, Liability, Equity, Revenue or Expense, whatever the source calls it.
+        pa.field("account_classification", pa.string()),
         pa.field("debit", AMOUNT, nullable=False),
         pa.field("credit", AMOUNT, nullable=False),
         pa.field("amount", AMOUNT, nullable=False),
@@ -155,6 +157,25 @@ DATASETS: dict[str, pa.Schema] = {
     "budget": BUDGET,
     "report_cells": REPORT_CELLS,
 }
+
+
+CLASSIFICATIONS = ("Asset", "Liability", "Equity", "Revenue", "Expense")
+
+
+def conform(table: pa.Table, schema: pa.Schema) -> pa.Table:
+    """Bring a stored table up to the current schema: columns added since it
+    was written come back empty, so old snapshots stay readable."""
+    if table.schema.equals(schema):
+        return table
+    columns = {}
+    for field in schema:
+        if field.name in table.column_names:
+            columns[field.name] = table.column(field.name).cast(field.type)
+        elif field.nullable:
+            columns[field.name] = pa.nulls(table.num_rows, type=field.type)
+        else:
+            raise ValueError(f"stored table lacks required column {field.name}")
+    return pa.table(columns, schema=schema)
 
 
 def to_table(dataset: str, rows: Iterable[Mapping]) -> pa.Table:

@@ -33,7 +33,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .ledger import DATASETS
+from .ledger import DATASETS, conform
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
@@ -165,14 +165,15 @@ class SnapshotStore:
         info = self.get(tenant_id, dataset, snapshot_id) if snapshot_id else self.latest(tenant_id, dataset, partition)
         if info is None:
             raise KeyError(f"no {dataset} snapshot for {tenant_id}")
-        return info, pq.read_table(self._path(info))
+        return info, conform(pq.read_table(self._path(info)), DATASETS[dataset])
 
     def read_current(self, tenant_id: str, dataset: str) -> tuple[list[SnapshotInfo], pa.Table]:
         """All partitions of a dataset at their latest snapshot, as one table."""
         infos = self.current(tenant_id, dataset)
         if not infos:
             return [], DATASETS[dataset].empty_table()
-        return infos, pa.concat_tables([pq.read_table(self._path(i)) for i in infos])
+        schema = DATASETS[dataset]
+        return infos, pa.concat_tables([conform(pq.read_table(self._path(i)), schema) for i in infos])
 
     def query(self, sql: str, tenant_id: str, dataset: str, snapshot_id: str | None = None,
               params: list | None = None) -> pa.Table:
@@ -187,7 +188,8 @@ class SnapshotStore:
         con = duckdb.connect()
         try:
             # DDL cannot take prepared parameters, so the view comes from the relation API.
-            con.read_parquet(paths).create_view("t")
+            # union_by_name: snapshots written before a column was added still read.
+            con.read_parquet(paths, union_by_name=True).create_view("t")
             return _arrow(con.sql(sql, params=params or None))
         finally:
             con.close()
@@ -201,7 +203,7 @@ class SnapshotStore:
             for dataset in DATASETS:
                 paths = [str(self._path(i)) for i in self.current(tenant_id, dataset)]
                 if paths:
-                    con.read_parquet(paths).create_view(dataset)
+                    con.read_parquet(paths, union_by_name=True).create_view(dataset)
             return _arrow(con.sql(sql, params=params or None))
         finally:
             con.close()

@@ -114,3 +114,30 @@ def test_bad_partition_name(tmp_path):
     with pytest.raises(ValueError):
         SnapshotStore(tmp_path).write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {},
                                       partition="../x")
+
+
+def test_snapshots_written_before_a_new_column_still_read(tmp_path):
+    import pyarrow.parquet as pq
+
+    from yoraito_core.ledger import GENERAL_LEDGER
+
+    store = SnapshotStore(tmp_path)
+    row = {"tenant_id": "demo", "source_system": "quickbooks", "transaction_id": "1", "transaction_type": "Bill",
+           "line_item_id": "7:0", "transaction_date": date(2026, 10, 1), "account_id": "7", "account_name": "Rent",
+           "account_type": "Expense", "account_classification": "Expense", "debit": Decimal("10"),
+           "credit": Decimal("0"), "amount": Decimal("10"), "currency": "USD", "entity_name": "Co",
+           "is_deleted": False, "source_ref": "x"}
+    old, _ = store.write("demo", "general_ledger", to_table("general_ledger", [row]), {}, partition="Accrual.2026-09")
+    new, _ = store.write("demo", "general_ledger", to_table("general_ledger", [{**row, "transaction_id": "2"}]), {},
+                         partition="Accrual.2026-10")
+    # Rewrite the September file as an older version would have: without the column.
+    path = store._path(old)
+    pq.write_table(pq.read_table(path).drop(["account_classification"]), path)
+
+    _, sep = store.read("demo", "general_ledger", old.snapshot_id)
+    assert sep.schema.equals(GENERAL_LEDGER) and sep.column("account_classification").to_pylist() == [None]
+    _, both = store.read_current("demo", "general_ledger")
+    assert sorted(both.column("account_classification").to_pylist(), key=str) == ["Expense", None]
+    counted = store.query("SELECT count(*) AS n, count(account_classification) AS c FROM t", "demo", "general_ledger")
+    assert counted.to_pylist() == [{"n": 2, "c": 1}]
+    assert store.sql("demo", "SELECT count(*) AS n FROM general_ledger").to_pylist() == [{"n": 2}]

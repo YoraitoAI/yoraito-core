@@ -351,6 +351,7 @@ def general_ledger_rows(report: dict, tenant_id: str, entity_name: str, accounts
                 "account_name": account.get("FullyQualifiedName") or account_label or account_id,
                 "account_type": account.get("AccountType") or "Unknown",
                 "account_sub_type": account.get("AccountSubType"),
+                "account_classification": account.get("Classification"),
                 "debit": debit,
                 "credit": credit,
                 "amount": debit - credit,

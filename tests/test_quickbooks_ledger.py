@@ -45,6 +45,7 @@ def test_general_ledger_lines():
     services = next(r for r in rows if r["account_id"] == "1")
     assert services["transaction_type"] == "Invoice"
     assert services["account_code"] == "4000" and services["account_type"] == "Income"
+    assert services["account_classification"] == "Revenue"
     assert services["credit"] == Decimal("1000.00") and services["amount"] == Decimal("-1000.00")
     assert (services["contact_type"], services["contact_id"], services["contact_name"]) == ("Customer", "58", "Acme")
     assert (services["class_id"], services["class_name"]) == ("5000000000000123", "West")
