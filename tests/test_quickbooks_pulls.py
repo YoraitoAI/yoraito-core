@@ -25,6 +25,7 @@ class FakeCompany:
     def __init__(self, september_too_large=True):
         self.requests: list[httpx.Request] = []
         self.september_too_large = september_too_large
+        self.cdc_response: dict = {"CDCResponse": [{"QueryResponse": [{}]}], "time": "2026-11-07T12:00:00Z"}
         self.entities = {
             "Account": load("qbo_accounts.json")["QueryResponse"]["Account"],
             "Customer": [{"Id": "58", "DisplayName": "Acme", "Active": True}],
@@ -45,6 +46,8 @@ class FakeCompany:
                 "AccountingInfoPrefs": {"ClassTrackingPerTxnLine": True, "TrackDepartments": True},
                 "CurrencyPrefs": {"MultiCurrencyEnabled": False, "HomeCurrency": {"value": "USD"}},
             }})
+        if path.endswith("/cdc"):
+            return httpx.Response(200, json=self.cdc_response)
         if path.endswith("/query"):
             entity = re.match(r"SELECT \* FROM (\w+)", q["query"]).group(1)
             return httpx.Response(200, json={"QueryResponse": {entity: self.entities.get(entity, [])}})

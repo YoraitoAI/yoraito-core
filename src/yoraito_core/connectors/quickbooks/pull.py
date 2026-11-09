@@ -21,10 +21,10 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import date, timedelta
 
 from ...ledger import to_table
+from ..base import BASES, CompanySettings
 from ...storage import SnapshotInfo, SnapshotStore
 from .client import QboClient, QboError
 from .masterdata import MASTER_ENTITIES, budget_rows, master_data_rows, month_number
@@ -38,21 +38,8 @@ from .reports import (
 
 log = logging.getLogger(__name__)
 
-BASES = ("Accrual", "Cash")
-
-
 def tenant_id_for(realm_id: str) -> str:
     return f"qbo-{realm_id}"
-
-
-@dataclass(frozen=True)
-class CompanySettings:
-    name: str
-    home_currency: str
-    multicurrency: bool
-    class_tracking: bool
-    location_tracking: bool
-    fiscal_year_start_month: int
 
 
 def company_settings(client: QboClient) -> CompanySettings:
