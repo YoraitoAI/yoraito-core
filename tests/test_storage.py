@@ -141,3 +141,57 @@ def test_snapshots_written_before_a_new_column_still_read(tmp_path):
     counted = store.query("SELECT count(*) AS n, count(account_classification) AS c FROM t", "demo", "general_ledger")
     assert counted.to_pylist() == [{"n": 2, "c": 1}]
     assert store.sql("demo", "SELECT count(*) AS n FROM general_ledger").to_pylist() == [{"n": 2}]
+
+
+# -- read-only SQL for queries from outside ----------------------------------------------------
+
+
+def test_sql_readonly_reads_current_data(tmp_path):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    result = store.sql_readonly("demo", "SELECT account_id, debit FROM trial_balance WHERE debit > ? ORDER BY 1",
+                                [Decimal("60")])
+    assert result.columns == ["account_id", "debit"]
+    assert result.rows == [("35", Decimal("100.0000"))] and not result.truncated
+    # A dataset with no data yet is an empty table, not an error.
+    empty = store.sql_readonly("demo", "SELECT count(*) FROM general_ledger")
+    assert empty.rows == [(0,)]
+
+
+def test_sql_readonly_limit(tmp_path):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    result = store.sql_readonly("demo", "SELECT * FROM trial_balance", limit=2)
+    assert len(result.rows) == 2 and result.truncated
+
+
+@pytest.mark.parametrize("sql", [
+    "COPY (SELECT 1) TO 'out.csv'",
+    "ATTACH 'other.duckdb'",
+    "INSTALL httpfs",
+    "SET enable_external_access=true",
+    "PRAGMA version",
+    "CREATE TABLE x AS SELECT 1",
+    "SELECT 1; SELECT 2",
+    "DELETE FROM trial_balance",
+])
+def test_sql_readonly_refuses_anything_but_one_select(tmp_path, sql):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    with pytest.raises(ValueError, match="single read-only SELECT"):
+        store.sql_readonly("demo", sql)
+
+
+def test_sql_readonly_cannot_read_files(tmp_path):
+    store = SnapshotStore(tmp_path)
+    store.write("demo", "trial_balance", to_table("trial_balance", tb_rows()), {})
+    store.write("other", "trial_balance", to_table("trial_balance", tb_rows("999.00")), {})
+    other = next((tmp_path / "tenants" / "other" / "trial_balance").glob("*.parquet")).as_posix()
+    with pytest.raises(Exception, match="(?i)permission|cannot access"):
+        store.sql_readonly("demo", f"SELECT * FROM read_parquet('{other}')")
+
+
+def test_sql_readonly_timeout(tmp_path):
+    store = SnapshotStore(tmp_path)
+    with pytest.raises(TimeoutError, match="stopped after 0.2 seconds"):
+        store.sql_readonly("demo", "SELECT count(*) FROM range(100000000000)", timeout_seconds=0.2)

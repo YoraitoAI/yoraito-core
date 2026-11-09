@@ -53,6 +53,23 @@ class SnapshotInfo:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class QueryResult:
+    columns: list[str]
+    rows: list[tuple]
+    truncated: bool
+
+
+# Applied after the datasets are loaded; lock_configuration last so a query cannot undo the rest.
+_READONLY_SETTINGS = (
+    "enable_external_access=false",
+    "autoinstall_known_extensions=false",
+    "autoload_known_extensions=false",
+    "allow_community_extensions=false",
+    "lock_configuration=true",
+)
+
+
 def _check_id(kind: str, value: str) -> str:
     if not _SAFE_ID.match(value) or value in (".", ".."):
         raise ValueError(f"invalid {kind}: {value!r}")
@@ -205,6 +222,48 @@ class SnapshotStore:
                 if paths:
                     con.read_parquet(paths, union_by_name=True).create_view(dataset)
             return _arrow(con.sql(sql, params=params or None))
+        finally:
+            con.close()
+
+    def sql_readonly(self, tenant_id: str, sql: str, params: list | None = None, limit: int = 1000,
+                     timeout_seconds: float = 30.0) -> QueryResult:
+        """Run SQL that arrives from outside (an AI agent, a user) over a tenant's datasets.
+
+        * Exactly one ``SELECT`` (``WITH ... SELECT`` and ``SUMMARIZE`` count).
+          ``COPY``, ``ATTACH``, ``INSTALL``, ``SET``, ``PRAGMA`` and DDL are refused
+          before anything runs.
+        * The datasets the query names are copied into an in-memory database
+          first; then file access and extension loading are switched off and the
+          settings locked, so the query cannot read or write any file, including
+          other tenants' data.
+        * At most ``limit`` rows come back (``truncated`` says whether there were
+          more), and a query still running after ``timeout_seconds`` is stopped.
+        """
+        if not 1 <= limit <= 100_000:
+            raise ValueError("limit must be 1-100000")
+        con = duckdb.connect()
+        try:
+            statements = con.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+                raise ValueError("only a single read-only SELECT statement is allowed")
+            for dataset in DATASETS:
+                if not re.search(rf"\b{dataset}\b", sql, re.IGNORECASE):
+                    continue
+                _, table = self.read_current(tenant_id, dataset)
+                con.from_arrow(table).to_table(dataset)
+            for setting in _READONLY_SETTINGS:
+                con.execute(f"SET {setting}")
+            timer = threading.Timer(timeout_seconds, con.interrupt)
+            timer.start()
+            try:
+                cursor = con.execute(sql, params or [])
+                columns = [d[0] for d in cursor.description]
+                rows = cursor.fetchmany(limit + 1)
+            except duckdb.InterruptException:
+                raise TimeoutError(f"query stopped after {timeout_seconds:g} seconds") from None
+            finally:
+                timer.cancel()
+            return QueryResult(columns=columns, rows=rows[:limit], truncated=len(rows) > limit)
         finally:
             con.close()
 

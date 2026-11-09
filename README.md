@@ -23,6 +23,7 @@ Yoraito Core provides the common building blocks used across all Yoraito micro-s
 | `yoraito_core.ratelimit` | Per-account client-side rate limiting |
 | `yoraito_core.connectors.quickbooks` | QuickBooks Online: hosted and bring-your-own login, token vault, paged queries, change data capture. Pulls every name list and budgets, the general ledger by month (from QuickBooks' GeneralLedger report, with class, location, contact and currency), the P&L, balance sheet and cash flow by month, AR/AP aging and the trial balance |
 | `yoraito_core.exchange` | The hosted token exchange for Yoraito's Intuit app (stateless; never sees ledger data) |
+| `yoraito_core.mcp` | Scaffold for each tool's MCP server: the shared AI rules (numbers come from tools, never the model), a hash-chained audit log of every tool call, a client for the tool's local daemon, and `create_server`/`audited` (optional extra `yoraito-core[mcp]`). `SnapshotStore.sql_readonly` runs SQL from outside safely: one SELECT, no file access, a row limit and a timeout |
 
 MCP, AI agent and evidence-pack modules come next. The design notes and the spike they came from are in `yoraito-sync/spike/SPIKE.md`.
 

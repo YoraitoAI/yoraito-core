@@ -16,9 +16,11 @@ dependencies = [
 
 [project.optional-dependencies]
 exchange = ["uvicorn>=0.30"]
+# MCP servers (yoraito_core.mcp.create_server / audited); the official MCP Python SDK, MIT.
+mcp = ["mcp>=2.3,<3"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "mcp>=2.3,<3"]
 
 [build-system]
 requires = ["hatchling>=1.24"]
