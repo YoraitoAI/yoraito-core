@@ -1,0 +1,12 @@
+# Reads INTUIT_CLIENT_ID, INTUIT_CLIENT_SECRET and EXCHANGE_PUBLIC_URL from
+# deploy/exchange/.env (written by deploy.sh, mode 600, never committed).
+services:
+  exchange:
+    build:
+      context: ../..
+      dockerfile: deploy/exchange/Dockerfile
+    env_file: .env
+    # Only nginx on the same host reaches it.
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
