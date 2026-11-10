@@ -1,93 +1,110 @@
 """Zoho Books API client.
 
-Facts from Zoho's developer docs (checked 10 Nov 2026):
+Facts from Zoho's API reference (zoho.com/books/api/v3, checked 10 Nov 2026):
 
-* Base URL: https://www.zohoapis.com/books/v3/ (US). Other regions:
-  EU: https://www.zohoapis.eu/books/v3/
-  India: https://www.zohoapis.in/books/v3/
-  Australia: https://www.zohoapis.com.au/books/v3/
-  China: https://www.zohoapis.com.cn/books/v3/
-  Japan: https://www.zohoapis.jp/books/v3/
-* Every request needs ``organization_id`` as a query parameter.
-* OAuth 2.0: access tokens expire in 1 hour, refresh tokens are long-lived.
-* Rate limits vary by plan (typically 100/min per organization).
-* Pagination: ``page`` and ``per_page`` (max 200 per page).
-* Responses are JSON with a ``code`` field (0 = success) and ``message``.
-* Zoho does not have change data capture. Use ``last_modified_time`` for
-  incremental sync where supported, otherwise full re-pull.
-* Zoho does not have a GeneralLedger report endpoint. The GL is available
-  via the ``/journals`` endpoint.
+* Calls go to ``<api_domain>/books/v3/<path>?organization_id=<id>`` with
+  ``Authorization: Zoho-oauthtoken <access token>``; ``api_domain`` comes
+  from the token response and depends on the user's data centre.
+* Responses carry ``code`` (0 is success) and ``message``; list endpoints page
+  with ``page``/``per_page`` (200 at most) and say ``page_context.has_more_page``.
+* Limits: 100 requests a minute per organisation; 5 concurrent calls on the
+  Free plan, 10 on paid plans; 1,000 calls a day on Free, 2,000 Standard,
+  5,000 Professional, 10,000 Premium and up.
+
+The client keeps under the minute limit, refreshes the access token once on a
+401, waits and retries on a 429 or a 5xx, and stops on a daily-limit answer so
+a sync does not burn the rest of the organisation's allowance.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
 
 import httpx
 
-from .auth import ZohoAuthError
+from ...ratelimit import RateLimiter
+from .auth import DEFAULT_API_DOMAIN, ZohoAuth, api_domain
+
+PAGE_SIZE = 200
+
+
+class ZohoError(Exception):
+    def __init__(self, status: int, message: str, code: int | None = None) -> None:
+        super().__init__(f"Zoho API {status}: {message}" + (f" (code {code})" if code is not None else ""))
+        self.status = status
+        self.code = code
+
+
+class ZohoDailyLimit(ZohoError):
+    """The organisation's daily call allowance is used up; try tomorrow."""
+
+
+def _message(response: httpx.Response) -> tuple[str, int | None]:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:200], None
+    return str(body.get("message") or "")[:200], body.get("code")
 
 
 class ZohoClient:
-    """Thin wrapper around Zoho Books' REST API."""
-
-    def __init__(self, access_token: str, organization_id: str,
-                 api_domain: str = "https://www.zohoapis.com",
-                 http: httpx.Client | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
-        self.access_token = access_token
+    def __init__(self, organization_id: str, auth_id: str, auth: ZohoAuth, http: httpx.Client,
+                 domain: str = DEFAULT_API_DOMAIN, limiter: RateLimiter | None = None,
+                 sleep: Callable[[float], None] = time.sleep, max_attempts: int = 4) -> None:
         self.organization_id = organization_id
-        self.api_domain = api_domain.rstrip("/")
-        self.base_url = f"{self.api_domain}/books/v3"
-        self.http = http or httpx.Client(timeout=120)
-        self.clock = clock
-
-    def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Zoho-oauthtoken {self.access_token}",
-            "Accept": "application/json",
-        }
-
-    def _params(self, extra: dict | None = None) -> dict[str, str]:
-        params = {"organization_id": self.organization_id}
-        if extra:
-            params.update(extra)
-        return params
+        self.auth_id = auth_id
+        self.auth = auth
+        self.http = http
+        self.base_url = f"{api_domain(domain)}/books/v3"
+        # 100 a minute per organisation; 5 at a time on the Free plan.
+        self.limiter = limiter or RateLimiter(per_minute=90, per_second=5)
+        self.sleep = sleep
+        self.max_attempts = max_attempts
 
     def get(self, path: str, params: dict | None = None) -> dict:
-        response = self.http.get(
-            f"{self.base_url}/{path}",
-            headers=self._headers(),
-            params=self._params(params),
-        )
-        if response.status_code != 200:
-            raise ZohoAuthError(f"Zoho API returned {response.status_code}: {response.text[:200]}")
-        data = response.json()
-        if data.get("code", 0) != 0:
-            raise ZohoAuthError(f"Zoho API error: {data.get('message', 'unknown')}")
-        return data
+        refreshed = False
+        query = {**(params or {}), "organization_id": self.organization_id}
+        for attempt in range(1, self.max_attempts + 1):
+            self.limiter.acquire(self.organization_id)
+            response = self.http.get(
+                f"{self.base_url}/{path}", params=query, timeout=120.0,
+                headers={"Authorization": f"Zoho-oauthtoken {self.auth.access_token(self.auth_id)}",
+                         "Accept": "application/json"},
+            )
+            if response.status_code == 401 and not refreshed:
+                self.auth.invalidate_access(self.auth_id)
+                refreshed = True
+                continue
+            if response.status_code == 429:
+                message, code = _message(response)
+                if "day" in message.lower():
+                    raise ZohoDailyLimit(429, message or "daily API limit reached", code)
+                if attempt < self.max_attempts:
+                    self.sleep(float(response.headers.get("Retry-After") or 60))
+                    continue
+            if response.status_code >= 500 and attempt < self.max_attempts:
+                self.sleep(min(2 ** attempt, 30))
+                continue
+            if response.status_code != 200:
+                message, code = _message(response)
+                raise ZohoError(response.status_code, message, code)
+            body = response.json()
+            if body.get("code", 0) != 0:
+                raise ZohoError(200, str(body.get("message") or "")[:200], body.get("code"))
+            return body
+        raise ZohoError(0, "gave up after retries")
 
-    def all(self, path: str, key: str, params: dict | None = None) -> list[dict]:
-        """Fetch all pages of a list endpoint."""
-        results = []
+    def paged(self, path: str, key: str, params: dict | None = None) -> Iterator[dict]:
+        """Every record of a list endpoint, page by page."""
         page = 1
         while True:
-            p = dict(params or {})
-            p["page"] = str(page)
-            p["per_page"] = "200"
-            data = self.get(path, p)
-            items = data.get(key, [])
-            if not items:
-                break
-            results.extend(items)
-            page_context = data.get("page_context", {})
-            if not page_context.get("has_more_page", False):
-                break
+            body = self.get(path, {**(params or {}), "page": page, "per_page": PAGE_SIZE})
+            records = body.get(key) or []
+            yield from records
+            if not records or not (body.get("page_context") or {}).get("has_more_page"):
+                return
             page += 1
-        return results
 
-    def report(self, path: str, params: dict | None = None) -> dict:
-        """Fetch a report endpoint."""
-        return self.get(path, params)
+    def all(self, path: str, key: str, params: dict | None = None) -> list[dict]:
+        return list(self.paged(path, key, params))

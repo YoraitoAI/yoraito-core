@@ -9,8 +9,9 @@ tools) reads those tables and never needs to know which system they came from.
 Connectors differ in how they find out what changed:
 
 * QuickBooks has change data capture for the last 30 days;
-* Xero and Zoho filter by modified-since;
-* Tally has no change tracking at all.
+* Xero numbers its journals, so new ones can be listed;
+* Zoho cannot list ledger changes (its per-account transactions have no
+  modified-since filter), and Tally has no change tracking at all.
 
 ``changed_months`` hides that: it returns the ledger months to pull again,
 ``None`` when the system cannot tell (the sync loop then re-pulls a recent
