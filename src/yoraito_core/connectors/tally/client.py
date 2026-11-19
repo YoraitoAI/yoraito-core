@@ -213,15 +213,29 @@ def _static_variables(company: str | None, from_date: date | None, to_date: date
     return "<STATICVARIABLES>" + "".join(parts) + "</STATICVARIABLES>"
 
 
+def tdl_string(value: str) -> str:
+    """A TDL string constant. TallyPrime evaluates ``CHILDOF`` as a formula: an empty value opens a "Bad formula"
+    box on the user's screen and blocks every later request until someone closes it, and a name with brackets can
+    read as a function call. A quoted constant is read as text; a name holding a double quote cannot be quoted, so
+    it is refused before anything is sent."""
+    if not value or not value.strip():
+        raise ValueError("an empty name cannot be sent to TallyPrime")
+    if '"' in value:
+        raise ValueError(f"the name {value!r} holds a double quote, which a TallyPrime formula cannot carry")
+    return f'"{value}"'
+
+
 def collection_request(name: str, object_type: str, methods: Iterable[str], company: str | None = None,
-                       from_date: date | None = None, to_date: date | None = None) -> str:
-    """Export of a collection defined inline, as in Tally's Case Study I."""
+                       from_date: date | None = None, to_date: date | None = None, child_of: str | None = None) -> str:
+    """Export of a collection defined inline, as in Tally's Case Study I. ``child_of`` limits it to the children of
+    one object (the batches of one stock item, for example)."""
     native = "".join(f"<NATIVEMETHOD>{escape(m)}</NATIVEMETHOD>" for m in methods)
+    child = f"<CHILDOF>{escape(tdl_string(child_of))}</CHILDOF>" if child_of is not None else ""
     return (
         "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>"
         f"<ID>{escape(name)}</ID></HEADER><BODY><DESC>{_static_variables(company, from_date, to_date)}"
         f"<TDL><TDLMESSAGE><COLLECTION NAME={quoteattr(name)} ISINITIALIZE=\"Yes\"><TYPE>{escape(object_type)}</TYPE>"
-        f"{native}</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+        f"{child}{native}</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
     )
 
 
@@ -311,6 +325,17 @@ class TallyClient:
 
     def post(self, body: str, company: str | None = None) -> ET.Element:
         """Send one XML request and return the checked response."""
+        return check(parse(self._send(body)), company)
+
+    def import_data(self, body: str) -> ET.Element:
+        """Send an Import Data request and return TallyPrime's answer unchecked: a refused import still carries the
+        counters and LINEERROR text the caller needs (see :mod:`.imports`)."""
+        root = parse(self._send(body))
+        if root.tag.upper() != "ENVELOPE":
+            raise TallyResponseError(f"expected a Tally ENVELOPE, got <{root.tag}>; is this TallyPrime's port?")
+        return root
+
+    def _send(self, body: str) -> bytes:
         with self._lock:
             if self.pause and self._last is not None:
                 wait = self.pause - (time.monotonic() - self._last)
@@ -337,7 +362,7 @@ class TallyClient:
         if response.status_code != 200:
             raise TallyResponseError(f"{self.base_url} answered HTTP {response.status_code}; TallyPrime answers "
                                      "200. Is the port the one set in TallyPrime's Connectivity settings?")
-        return check(parse(response.content), company)
+        return response.content
 
     # -- exports ----------------------------------------------------------------------------
 
@@ -348,9 +373,11 @@ class TallyClient:
         return collection_objects(root, "Company")
 
     def collection(self, object_type: str, methods: Iterable[str], from_date: date | None = None,
-                   to_date: date | None = None) -> list[ET.Element]:
-        """Every object of ``object_type`` (Group, Ledger, VoucherType, ...) in the company."""
-        body = collection_request(f"Yoraito {object_type}", object_type, methods, self.company, from_date, to_date)
+                   to_date: date | None = None, child_of: str | None = None) -> list[ET.Element]:
+        """Every object of ``object_type`` (Group, Ledger, VoucherType, ...) in the company, or the children of
+        ``child_of`` only."""
+        body = collection_request(f"Yoraito {object_type}", object_type, methods, self.company, from_date, to_date,
+                                  child_of)
         return collection_objects(self.post(body, self.company), object_type)
 
     def vouchers(self, start: date, end: date, period_start: date | None = None) -> list[ET.Element]:

@@ -23,6 +23,14 @@ exchange = ["uvicorn>=0.30"]
 # MCP servers (yoraito_core.mcp.create_server / audited); the official MCP Python SDK, MIT.
 mcp = ["mcp>=2.3,<3"]
 
+[project.scripts]
+# TallyPrime as MCP tools over stdio (needs the mcp extra). YoraitoWork starts it for connector.tally.*.
+yoraito-tally-mcp = "yoraito_core.connectors.tally.mcp_pack:main"
+
+[project.entry-points."yoraito.mcp_packs"]
+# The same tally_* tools in yoraito-mcp's shared server (pack contract 1, see yoraito-mcp docs/packs.md).
+tally = "yoraito_core.connectors.tally.mcp_pack:register"
+
 [dependency-groups]
 dev = ["pytest>=8", "mcp>=2.3,<3"]
 
