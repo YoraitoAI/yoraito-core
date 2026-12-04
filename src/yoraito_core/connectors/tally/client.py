@@ -251,6 +251,22 @@ VOUCHER_FIELDS = (
     "AllInventoryEntries.AccountingAllocations.IsDeemedPositive",
 )
 
+# The stock items of a voucher, with their batches and godowns (TallyPrime 7.2, 4 Dec 2026: a purchase, a journal that
+# adds cost to stock and a stock journal all answer with these). Asked for only by readers that use them, so the
+# general ledger sync does not fetch them.
+INVENTORY_FIELDS = (
+    "AllInventoryEntries.StockItemName", "AllInventoryEntries.ActualQty", "AllInventoryEntries.Rate",
+    "AllInventoryEntries.Amount", "AllInventoryEntries.IsDeemedPositive",
+    "AllInventoryEntries.BatchAllocations.BatchName", "AllInventoryEntries.BatchAllocations.GodownName",
+    "AllInventoryEntries.BatchAllocations.ActualQty", "AllInventoryEntries.BatchAllocations.Amount",
+    "AllLedgerEntries.InventoryAllocations.StockItemName", "AllLedgerEntries.InventoryAllocations.ActualQty",
+    "AllLedgerEntries.InventoryAllocations.Rate", "AllLedgerEntries.InventoryAllocations.Amount",
+    "AllLedgerEntries.InventoryAllocations.BatchAllocations.BatchName",
+    "AllLedgerEntries.InventoryAllocations.BatchAllocations.GodownName",
+    "AllLedgerEntries.InventoryAllocations.BatchAllocations.ActualQty",
+    "AllLedgerEntries.InventoryAllocations.BatchAllocations.Amount",
+)
+
 
 def tdl_date(day: date) -> str:
     """A date literal for a TDL formula: ``$$Date:"1-Apr-2025"``."""
@@ -331,6 +347,9 @@ class TallyClient:
         """Send an Import Data request and return TallyPrime's answer unchecked: a refused import still carries the
         counters and LINEERROR text the caller needs (see :mod:`.imports`)."""
         root = parse(self._send(body))
+        if root.tag.upper() == "RESPONSE" and (root.text or "").strip():
+            # TallyPrime's answer to a request it does not take, e.g. "Unknown Request, cannot be processed".
+            raise TallyResponseError(f"TallyPrime did not take the import request: {root.text.strip()}")
         if root.tag.upper() != "ENVELOPE":
             raise TallyResponseError(f"expected a Tally ENVELOPE, got <{root.tag}>; is this TallyPrime's port?")
         return root
@@ -417,11 +436,13 @@ class TallyClient:
                                   child_of)
         return collection_objects(self.post(body, self.company), object_type)
 
-    def vouchers(self, start: date, end: date, period_start: date | None = None) -> list[ET.Element]:
+    def vouchers(self, start: date, end: date, period_start: date | None = None,
+                 fields: Iterable[str] = VOUCHER_FIELDS) -> list[ET.Element]:
         """The vouchers dated ``start``..``end``, and vouchers without a readable date
         (for the caller to count). ``period_start``: the books' beginning (see
-        :func:`voucher_request`); without it, ``start``."""
-        body = voucher_request(self.company, period_start or start, start, end)
+        :func:`voucher_request`); without it, ``start``. ``fields``: what to fetch
+        (add :data:`INVENTORY_FIELDS` for stock items and batches)."""
+        body = voucher_request(self.company, period_start or start, start, end, fields)
         found = collection_objects(self.post(body, self.company), "Voucher")
         return [v for v in found if not _dated_outside(v, start, end)]
 

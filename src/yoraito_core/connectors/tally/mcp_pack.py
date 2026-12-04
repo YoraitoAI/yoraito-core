@@ -19,9 +19,9 @@ from datetime import date
 from typing import Any
 
 from ...mcp import ToolAudit, audited
-from .client import DEFAULT_HOST, DEFAULT_PORT, TallyClient, collection_objects, collection_request
+from .client import DEFAULT_HOST, DEFAULT_PORT, INVENTORY_FIELDS, VOUCHER_FIELDS, TallyClient, collection_objects, collection_request
 from .imports import import_voucher, voucher_from
-from .inventory import batches, godowns, stock_items
+from .inventory import batches, godowns, stock_items, voucher_items
 from .masters import name_of, parse_date, text, yes
 from .vouchers import voucher_entries
 
@@ -30,9 +30,11 @@ WORKFLOW = """\
 - tally_companies lists the companies open in TallyPrime; pass one as `company` to the other tools, or set YORAITO_TALLY_COMPANY.
 - Inventory: tally_godowns, tally_stock_items (with aliases such as item codes), tally_batches (per godown, with expiry).
 - Masters: tally_collection for groups, ledgers, voucher types, units, cost centres, stock groups and categories.
-- tally_vouchers reads the vouchers of a period with their ledger lines.
-- tally_import_voucher posts a voucher, as an optional voucher unless told otherwise. Only call it after the user has
-  approved that exact voucher; read it back with tally_vouchers.
+- tally_vouchers reads the vouchers of a period with their ledger lines and stock items (batches and godowns).
+- tally_import_voucher posts a voucher, as an optional voucher unless told otherwise. A ledger line may carry stock
+  items and batches (cost added to stock). Only call it after the user has approved that exact voucher; read it back
+  with tally_vouchers.
+- tally_capabilities says what this connector can do, for callers that need a newer feature.
 """
 
 # Masters tally_collection may read. Batches and vouchers have their own tools: a batch needs its stock item, and a
@@ -119,12 +121,13 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
     @audited(audit, "tally_vouchers")
     def tally_vouchers(start: str, end: str, company: str | None = None) -> dict[str, Any]:
         """The vouchers dated start..end (YYYY-MM-DD): type, number, reference, narration, whether optional or
-        cancelled, and ledger lines (debit-positive)."""
+        cancelled, ledger lines (debit-positive) and stock items (item, ledger, quantity, unit, rate, amount
+        debit-positive, batches with godown, quantity and amount)."""
         first, last = _day(start, "start"), _day(end, "end")
         if last < first:
             raise ValueError("end is before start")
         out = []
-        for elem in client_for(company).vouchers(first, last):
+        for elem in client_for(company).vouchers(first, last, fields=VOUCHER_FIELDS + INVENTORY_FIELDS):
             day = parse_date(text(elem, "DATE"))
             out.append({
                 "date": day.isoformat() if day else None,
@@ -137,15 +140,25 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
                 "optional": bool(yes(text(elem, "ISOPTIONAL"))),
                 "cancelled": bool(yes(text(elem, "ISCANCELLED"))),
                 "lines": [{"ledger": entry.ledger, "debit": entry.debit} for entry in voucher_entries(elem)],
+                "items": voucher_items(elem),
             })
         return {"vouchers": out}
+
+    @server.tool(name="tally_capabilities", annotations=read)
+    @audited(audit, "tally_capabilities")
+    def tally_capabilities() -> dict[str, Any]:
+        """What this connector can do, so a caller can refuse a request an older connector would get wrong instead of
+        sending it: stock items on imported voucher lines, and stock items on vouchers read."""
+        return {"import_voucher": {"items": True}, "vouchers": {"items": True}}
 
     @server.tool(name="tally_import_voucher", annotations=write)
     @audited(audit, "tally_import_voucher")
     def tally_import_voucher(voucher: dict[str, Any], company: str | None = None) -> dict[str, Any]:
         """Post one voucher into TallyPrime, as an optional voucher unless `optional` is false. Only after the user
         has approved this exact voucher. voucher: {date (YYYY-MM-DD), voucher_type, narration, reference?,
-        party_ledger?, optional?, lines: [{ledger, amount (debit positive, credit negative), narration?}]}.
+        party_ledger?, optional?, lines: [{ledger, amount (debit positive, credit negative), narration?, items?}]}.
+        items puts a line on stock items: [{item, amount, quantity?, unit?, rate?, batches?: [{batch, amount, godown?,
+        quantity?}]}]; they add up to the line, and batches to their item.
         Returns TallyPrime's counters and the voucher id; confirmed false means the reply did not say whether it was
         posted, so read the vouchers back before sending it again."""
         return import_voucher(client_for(company), voucher_from(voucher))

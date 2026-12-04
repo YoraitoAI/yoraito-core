@@ -15,7 +15,7 @@ import pytest
 from yoraito_core.connectors.tally import TallyClient
 from yoraito_core.connectors.tally.client import collection_request, tdl_string
 from yoraito_core.connectors.tally.imports import import_request, import_voucher, parse_reply, voucher_from
-from yoraito_core.connectors.tally.inventory import batches, godowns, parse_quantity, stock_items
+from yoraito_core.connectors.tally.inventory import batches, godowns, parse_quantity, stock_items, voucher_items
 from yoraito_core.connectors.tally.mcp_pack import add_tools
 from yoraito_core.mcp import ToolAudit
 
@@ -50,6 +50,30 @@ BATCHES = {
 CREATED = ("<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT><CREATED>1</CREATED>"
            "<ALTERED>0</ALTERED><DELETED>0</DELETED><LASTVCHID>4321</LASTVCHID><LASTMID>0</LASTMID><COMBINED>0</COMBINED>"
            "<IGNORED>0</IGNORED><ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>0</EXCEPTIONS></IMPORTRESULT></DATA></BODY></ENVELOPE>")
+# A purchase of one item in two batches, and a journal that adds freight to the same batches: the journal exported both
+# ways TallyPrime 7.2 does (inventory entries with the ledger in their accounting allocations, and the same allocation
+# under the ledger entry), so only the first is read.
+VOUCHERS = envelope(
+    '<VOUCHER VCHTYPE="Purchase"><DATE TYPE="Date">20261103</DATE><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME><VOUCHERNUMBER>P-7</VOUCHERNUMBER>'
+    '<PARTYLEDGERNAME TYPE="String">Supplier</PARTYLEDGERNAME>'
+    '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME TYPE="String">Mask Size 5</STOCKITEMNAME><ISDEEMEDPOSITIVE TYPE="Logical">Yes</ISDEEMEDPOSITIVE>'
+    '<RATE TYPE="Rate">5.00/NOS</RATE><AMOUNT TYPE="Amount">-500.00</AMOUNT><ACTUALQTY TYPE="Quantity"> 100 NOS</ACTUALQTY>'
+    '<BATCHALLOCATIONS.LIST><GODOWNNAME TYPE="String">Bonded</GODOWNNAME><BATCHNAME TYPE="String">B1</BATCHNAME><AMOUNT TYPE="Amount">-200.00</AMOUNT><ACTUALQTY TYPE="Quantity"> 40 NOS</ACTUALQTY></BATCHALLOCATIONS.LIST>'
+    '<BATCHALLOCATIONS.LIST><GODOWNNAME TYPE="String">Bonded</GODOWNNAME><BATCHNAME TYPE="String">B2</BATCHNAME><AMOUNT TYPE="Amount">-300.00</AMOUNT><ACTUALQTY TYPE="Quantity"> 60 NOS</ACTUALQTY></BATCHALLOCATIONS.LIST>'
+    '<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME TYPE="String">Purchases</LEDGERNAME><AMOUNT TYPE="Amount">-500.00</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>'
+    '<ALLLEDGERENTRIES.LIST><LEDGERNAME TYPE="String">Supplier</LEDGERNAME><ISDEEMEDPOSITIVE TYPE="Logical">No</ISDEEMEDPOSITIVE><AMOUNT TYPE="Amount">500.00</AMOUNT></ALLLEDGERENTRIES.LIST>'
+    '<ALLLEDGERENTRIES.LIST><LEDGERNAME TYPE="String">Purchases</LEDGERNAME><ISDEEMEDPOSITIVE TYPE="Logical">Yes</ISDEEMEDPOSITIVE><AMOUNT TYPE="Amount">-500.00</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>'
+    '<VOUCHER VCHTYPE="Journal"><DATE TYPE="Date">20261103</DATE><VOUCHERTYPENAME>Journal</VOUCHERTYPENAME><VOUCHERNUMBER>J-9</VOUCHERNUMBER>'
+    '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME TYPE="String">Mask Size 5</STOCKITEMNAME><RATE TYPE="Rate" /><AMOUNT TYPE="Amount">-50.00</AMOUNT><ACTUALQTY TYPE="Quantity" />'
+    '<BATCHALLOCATIONS.LIST><GODOWNNAME TYPE="String">Domestic</GODOWNNAME><BATCHNAME TYPE="String">B1</BATCHNAME><AMOUNT TYPE="Amount">-20.00</AMOUNT><ACTUALQTY TYPE="Quantity" /></BATCHALLOCATIONS.LIST>'
+    '<BATCHALLOCATIONS.LIST><GODOWNNAME TYPE="String">Domestic</GODOWNNAME><BATCHNAME TYPE="String">B2</BATCHNAME><AMOUNT TYPE="Amount">-30.00</AMOUNT><ACTUALQTY TYPE="Quantity" /></BATCHALLOCATIONS.LIST>'
+    '<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME TYPE="String">Freight on stock</LEDGERNAME><AMOUNT TYPE="Amount">-50.00</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>'
+    '<ALLLEDGERENTRIES.LIST><LEDGERNAME TYPE="String">Freight on stock</LEDGERNAME><ISDEEMEDPOSITIVE TYPE="Logical">Yes</ISDEEMEDPOSITIVE><AMOUNT TYPE="Amount">-50.00</AMOUNT>'
+    '<INVENTORYALLOCATIONS.LIST><STOCKITEMNAME TYPE="String">Mask Size 5</STOCKITEMNAME><AMOUNT TYPE="Amount">-50.00</AMOUNT>'
+    '<BATCHALLOCATIONS.LIST><BATCHNAME TYPE="String">B1</BATCHNAME><AMOUNT TYPE="Amount">-20.00</AMOUNT></BATCHALLOCATIONS.LIST>'
+    '<BATCHALLOCATIONS.LIST><BATCHNAME TYPE="String">B2</BATCHNAME><AMOUNT TYPE="Amount">-30.00</AMOUNT></BATCHALLOCATIONS.LIST></INVENTORYALLOCATIONS.LIST></ALLLEDGERENTRIES.LIST>'
+    '<ALLLEDGERENTRIES.LIST><LEDGERNAME TYPE="String">Prepaid freight</LEDGERNAME><ISDEEMEDPOSITIVE TYPE="Logical">No</ISDEEMEDPOSITIVE><AMOUNT TYPE="Amount">50.00</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>'
+)
 REFUSED = ("<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>0</STATUS></HEADER><BODY><DATA><LINEERROR>Ledger 'Nope' does not exist!</LINEERROR>"
            "<CREATED>0</CREATED><ALTERED>0</ALTERED><ERRORS>1</ERRORS></DATA></BODY></ENVELOPE>")
 
@@ -62,12 +86,14 @@ class Fake:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = request.content.decode("utf-16-le")
         self.requests.append(body)
-        if "<TALLYREQUEST>Import Data</TALLYREQUEST>" in body:
+        if "<TALLYREQUEST>Import</TALLYREQUEST><TYPE>Data</TYPE><ID>Vouchers</ID>" in body:
             answer = self.import_reply
         elif "<TYPE>Godown</TYPE>" in body:
             answer = GODOWNS
         elif "<TYPE>StockItem</TYPE>" in body:
             answer = ITEMS
+        elif "<TYPE>Voucher</TYPE>" in body:
+            answer = VOUCHERS
         elif "<TYPE>Batch</TYPE>" in body:
             child = re.search(r"<CHILDOF>\"([^\"]+)\"</CHILDOF>", body)
             assert child, "a batch request must name its stock item, quoted"
@@ -121,6 +147,12 @@ def test_import_posts_an_optional_voucher_and_reads_the_counters():
                             "lines": [{"ledger": "Stock", "amount": 100.5}, {"ledger": "Freight", "amount": -100.5}]})
     body = import_request(COMPANY, voucher)
     assert "<ISOPTIONAL>Yes</ISOPTIONAL>" in body and "<DATE>20261101</DATE>" in body and "<REFERENCE>K-1</REFERENCE>" in body
+    # TallyPrime 7.2 takes the Import form; it answers the older "Import Data" envelope with "Unknown Request".
+    assert body.startswith("<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Import</TALLYREQUEST><TYPE>Data</TYPE><ID>Vouchers</ID></HEADER>")
+    assert "<DATA><TALLYMESSAGE" in body and "Import Data" not in body
+    unknown_request = client(Fake("<RESPONSE>Unknown Request, cannot be processed</RESPONSE>"))
+    with pytest.raises(Exception, match="did not take the import request: Unknown Request"):
+        import_voucher(unknown_request, voucher)
     assert "<LEDGERNAME>Stock</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-100.50</AMOUNT>" in body
     assert "<LEDGERNAME>Freight</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>100.50</AMOUNT>" in body
     result = import_voucher(client(Fake()), voucher)
@@ -157,7 +189,7 @@ def test_mcp_tools_use_the_connector(tmp_path):
     server = Collect()
     fake = Fake()
     add_tools(server, ToolAudit(tmp_path / "calls.jsonl"), lambda company: client(fake))
-    assert sorted(server.tools) == ["tally_batches", "tally_collection", "tally_companies", "tally_godowns", "tally_import_voucher", "tally_stock_items", "tally_vouchers"]
+    assert sorted(server.tools) == ["tally_batches", "tally_capabilities", "tally_collection", "tally_companies", "tally_godowns", "tally_import_voucher", "tally_stock_items", "tally_vouchers"]
     assert server.tools["tally_godowns"]()["godowns"][0]["name"] == "Bonded"
     assert len(server.tools["tally_batches"](["Mask Size 5"], in_stock_only=True)["batches"]) == 2
     with pytest.raises(Exception, match="not one of"):
@@ -173,4 +205,79 @@ def test_standalone_server_lists_the_tools(tmp_path, monkeypatch):
     monkeypatch.setenv("YORAITO_HOME", str(tmp_path))
     from yoraito_core.connectors.tally.mcp_pack import build_server
     names = sorted(tool.name for tool in asyncio.run(build_server().list_tools()))
-    assert names[0] == "tally_batches" and len(names) == 7
+    assert names[0] == "tally_batches" and len(names) == 8
+
+
+def test_voucher_items_read_stock_items_batches_and_their_ledger():
+    purchase, journal = ET.fromstring(VOUCHERS).iter("VOUCHER")
+    assert voucher_items(purchase) == [{
+        "item": "Mask Size 5", "ledger": "Purchases", "quantity": 100.0, "unit": "NOS", "rate": "5.00/NOS", "amount": 500.0,
+        "batches": [{"batch": "B1", "godown": "Bonded", "quantity": 40.0, "amount": 200.0},
+                    {"batch": "B2", "godown": "Bonded", "quantity": 60.0, "amount": 300.0}],
+    }]
+    # Cost added to stock: no quantity, read once although the journal lists it twice.
+    assert voucher_items(journal) == [{
+        "item": "Mask Size 5", "ledger": "Freight on stock", "quantity": None, "unit": None, "rate": None, "amount": 50.0,
+        "batches": [{"batch": "B1", "godown": "Domestic", "quantity": None, "amount": 20.0},
+                    {"batch": "B2", "godown": "Domestic", "quantity": None, "amount": 30.0}],
+    }]
+    # Stock going out takes a negative quantity, as its amount is negative.
+    out = ET.fromstring(VOUCHERS.replace("<AMOUNT TYPE=\"Amount\">-200.00</AMOUNT>", "<AMOUNT TYPE=\"Amount\">200.00</AMOUNT>"))
+    assert voucher_items(next(out.iter("VOUCHER")))[0]["batches"][0] == {"batch": "B1", "godown": "Bonded", "quantity": -40.0, "amount": -200.0}
+    # A journal exported with the allocation under its ledger entry only.
+    for entry in list(journal.findall("ALLINVENTORYENTRIES.LIST")):
+        journal.remove(entry)
+    only_ledger = voucher_items(journal)
+    assert only_ledger[0]["ledger"] == "Freight on stock" and [b["amount"] for b in only_ledger[0]["batches"]] == [20.0, 30.0]
+
+
+def test_import_puts_a_ledger_line_on_stock_items_and_batches():
+    voucher = voucher_from({"date": "2026-11-01", "voucher_type": "Journal", "narration": "Freight to stock", "lines": [
+        {"ledger": "Freight on stock", "amount": 50, "items": [
+            {"item": "Mask Size 5", "amount": 50, "batches": [{"batch": "B1", "godown": "Domestic", "amount": 20}, {"batch": "B2", "godown": "Domestic", "amount": 30}]}]},
+        {"ledger": "Prepaid freight", "amount": -50},
+    ]})
+    body = import_request(COMPANY, voucher)
+    assert ("<LEDGERNAME>Freight on stock</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-50.00</AMOUNT>"
+            "<INVENTORYALLOCATIONS.LIST><STOCKITEMNAME>Mask Size 5</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-50.00</AMOUNT>"
+            "<BATCHALLOCATIONS.LIST><GODOWNNAME>Domestic</GODOWNNAME><BATCHNAME>B1</BATCHNAME><AMOUNT>-20.00</AMOUNT></BATCHALLOCATIONS.LIST>"
+            "<BATCHALLOCATIONS.LIST><GODOWNNAME>Domestic</GODOWNNAME><BATCHNAME>B2</BATCHNAME><AMOUNT>-30.00</AMOUNT></BATCHALLOCATIONS.LIST>"
+            "</INVENTORYALLOCATIONS.LIST></ALLLEDGERENTRIES.LIST>") in body
+    assert "<LEDGERNAME>Prepaid freight</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>50.00</AMOUNT></ALLLEDGERENTRIES.LIST>" in body
+    # Goods in, with quantities and a rate.
+    goods = voucher_from({"date": "2026-11-01", "voucher_type": "Journal", "lines": [
+        {"ledger": "Stock", "amount": 500, "items": [{"item": "Mask Size 5", "amount": 500, "quantity": 100, "unit": "NOS", "rate": 5,
+                                                      "batches": [{"batch": "B1", "amount": 200, "quantity": 40}, {"batch": "B2", "amount": 300, "quantity": 60}]}]},
+        {"ledger": "Supplier", "amount": -500}]})
+    body = import_request(COMPANY, goods)
+    assert "<RATE>5/NOS</RATE><AMOUNT>-500.00</AMOUNT><ACTUALQTY> 100 NOS</ACTUALQTY><BILLEDQTY> 100 NOS</BILLEDQTY>" in body
+    assert "<BATCHNAME>B1</BATCHNAME><AMOUNT>-200.00</AMOUNT><ACTUALQTY> 40 NOS</ACTUALQTY>" in body
+    # Lines without items are written as before.
+    assert "<INVENTORYALLOCATIONS.LIST>" not in import_request(COMPANY, voucher_from({"date": "2026-11-01", "voucher_type": "Journal", "lines": [
+        {"ledger": "A", "amount": 1}, {"ledger": "B", "amount": -1}]}))
+
+
+def test_stock_items_are_checked_before_sending():
+    def line(items):
+        return {"date": "2026-11-01", "voucher_type": "Journal", "lines": [{"ledger": "Freight on stock", "amount": 50, "items": items}, {"ledger": "Prepaid", "amount": -50}]}
+    with pytest.raises(ValueError, match="stock items add up to 40"):
+        voucher_from(line([{"item": "Mask Size 5", "amount": 40}]))
+    with pytest.raises(ValueError, match="batches add up to 45"):
+        voucher_from(line([{"item": "Mask Size 5", "amount": 50, "batches": [{"batch": "B1", "amount": 20}, {"batch": "B2", "amount": 25}]}]))
+    with pytest.raises(ValueError, match="needs a batch name"):
+        voucher_from(line([{"item": "Mask Size 5", "amount": 50, "batches": [{"batch": "", "amount": 50}]}]))
+    with pytest.raises(ValueError, match="needs a stock item"):
+        voucher_from(line([{"item": " ", "amount": 50}]))
+    with pytest.raises(ValueError, match="quantities add up to 90"):
+        voucher_from(line([{"item": "Mask Size 5", "amount": 50, "quantity": 100, "batches": [{"batch": "B1", "amount": 50, "quantity": 90}]}]))
+
+
+def test_vouchers_tool_reads_stock_items_and_capabilities_say_so(tmp_path):
+    server = Collect()
+    fake = Fake()
+    add_tools(server, ToolAudit(tmp_path / "calls.jsonl"), lambda company: client(fake))
+    vouchers = server.tools["tally_vouchers"]("2026-11-01", "2026-11-30")["vouchers"]
+    assert [v["number"] for v in vouchers] == ["P-7", "J-9"]
+    assert vouchers[1]["items"][0]["batches"][1] == {"batch": "B2", "godown": "Domestic", "quantity": None, "amount": 30.0}
+    assert "AllInventoryEntries.BatchAllocations.BatchName" in fake.requests[-1]
+    assert server.tools["tally_capabilities"]() == {"import_voucher": {"items": True}, "vouchers": {"items": True}}

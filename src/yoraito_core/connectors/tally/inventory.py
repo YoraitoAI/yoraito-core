@@ -19,9 +19,69 @@ import xml.etree.ElementTree as ET
 from decimal import Decimal
 
 from .client import TallyClient
-from .masters import debit_positive, name_of, parse_date, text, yes
+from .masters import debit_positive, name_of, parse_date, parse_tally_amount, text, yes
 
 _QUANTITY = re.compile(r"^\s*(-?[\d,]*\.?\d+)\s*(.*)$")
+
+
+def _batches(elem: ET.Element) -> list[dict]:
+    out = []
+    for batch in elem.findall("BATCHALLOCATIONS.LIST"):
+        name = text(batch, "BATCHNAME")
+        quantity, unit = parse_quantity(text(batch, "ACTUALQTY"))
+        amount = parse_tally_amount(text(batch, "AMOUNT")).base
+        if not name and not amount and not quantity:
+            continue
+        out.append({"batch": name or None, "godown": text(batch, "GODOWNNAME") or None,
+                    "quantity": _signed(quantity, unit, -amount), "amount": float(-amount)})
+    return out
+
+
+def _signed(quantity: Decimal, unit: str, amount: Decimal) -> float | None:
+    """A quantity on the side of its amount: TallyPrime writes ``ACTUALQTY`` positive both ways, so stock going out
+    (a negative debit-positive amount) is given a negative quantity. None when there is no quantity."""
+    if not unit and not quantity:
+        return None
+    return float(-abs(quantity) if amount < 0 else abs(quantity))
+
+
+def _item(elem: ET.Element, ledger: str | None) -> dict:
+    quantity, unit = parse_quantity(text(elem, "ACTUALQTY"))
+    rate = text(elem, "RATE")
+    amount = -parse_tally_amount(text(elem, "AMOUNT")).base
+    return {
+        "item": text(elem, "STOCKITEMNAME"),
+        "ledger": ledger,
+        "quantity": _signed(quantity, unit, amount),
+        "unit": unit or None,
+        "rate": rate or None,
+        "amount": float(amount),
+        "batches": _batches(elem),
+    }
+
+
+def voucher_items(voucher: ET.Element) -> list[dict]:
+    """The stock items a voucher moves or adds cost to, each with its ledger, quantity, rate, amount (debit-positive:
+    stock coming in, or cost added to it, is positive; quantities take the same sign) and batches (batch, godown,
+    quantity, amount).
+
+    An item invoice (a purchase or sales voucher) lists them in ``ALLINVENTORYENTRIES.LIST`` with the ledger in its
+    ``ACCOUNTINGALLOCATIONS.LIST``; a journal that adds cost to stock lists them under the ledger entry, in
+    ``INVENTORYALLOCATIONS.LIST``. TallyPrime 7.2 exports such a journal both ways, so the ledger entries are read only
+    when the voucher has no inventory entries. A stock journal's items have no ledger."""
+    out = []
+    for entry in voucher.findall("ALLINVENTORYENTRIES.LIST"):
+        if not text(entry, "STOCKITEMNAME"):
+            continue
+        ledger = text(entry.find("ACCOUNTINGALLOCATIONS.LIST"), "LEDGERNAME") or None
+        out.append(_item(entry, ledger))
+    if out:
+        return out
+    for line in voucher.findall("ALLLEDGERENTRIES.LIST"):
+        for entry in line.findall("INVENTORYALLOCATIONS.LIST"):
+            if text(entry, "STOCKITEMNAME"):
+                out.append(_item(entry, text(line, "LEDGERNAME") or None))
+    return out
 
 
 def parse_quantity(value: str | None) -> tuple[Decimal, str]:
