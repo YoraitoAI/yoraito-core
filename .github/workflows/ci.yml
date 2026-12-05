@@ -40,7 +40,7 @@ jobs:
       - run: bandit -r src -q
       - run: pip-audit
       - run: semgrep --config p/python --error src
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
