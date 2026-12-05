@@ -2950,6 +2950,8 @@ llm = [
 ]
 mcp = [
     { name = "mcp" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "uvicorn" },
 ]
 period = [
     { name = "holidays" },
@@ -2978,12 +2980,14 @@ requires-dist = [
     { name = "openpyxl", marker = "extra == 'excel'", specifier = ">=3.1" },
     { name = "openpyxl", marker = "extra == 'files'", specifier = ">=3.1" },
     { name = "pyarrow", specifier = ">=16" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.8" },
     { name = "pypdf", marker = "extra == 'files'", specifier = ">=4.0" },
     { name = "pytz", specifier = ">=2024.1" },
     { name = "sqlglot", marker = "extra == 'sqlguard'", specifier = ">=25" },
     { name = "starlette", specifier = ">=0.37" },
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2024.1" },
     { name = "uvicorn", marker = "extra == 'exchange'", specifier = ">=0.30" },
+    { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.30" },
 ]
 provides-extras = ["exchange", "mcp", "files", "excel", "llm", "sqlguard", "period"]
 

@@ -39,7 +39,8 @@ Issues = "https://github.com/YoraitoAI/yoraito-core/issues"
 [project.optional-dependencies]
 exchange = ["uvicorn>=0.30"]
 # MCP servers (yoraito_core.mcp.create_server / audited); the official MCP Python SDK, MIT.
-mcp = ["mcp>=2.3,<3"]
+# The hosted HTTP transport needs PyJWT for token verification and uvicorn to serve.
+mcp = ["mcp>=2.3,<3", "PyJWT[crypto]>=2.8", "uvicorn>=0.30"]
 # Table and PDF reading (yoraito_core.files).
 files = ["openpyxl>=3.1", "pypdf>=4.0"]
 # Workbook writing (yoraito_core.excel).

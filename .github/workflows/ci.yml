@@ -26,7 +26,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev,mcp,files,excel,llm,sqlguard,period]"
+      # `dev` is a dependency-group, not an extra; install it separately so pytest is present.
+      - run: pip install -e ".[mcp,files,excel,llm,sqlguard,period]" pytest
       - run: pytest -q
 
   security:
