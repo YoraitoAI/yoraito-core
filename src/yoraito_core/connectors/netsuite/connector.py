@@ -32,7 +32,9 @@ computed from the stored ledger (see :mod:`.reports`); a full sync reads the
 whole history so balance-sheet balances are complete. Months are calendar
 months of the transaction date. NetSuite's own reports group by posting
 period; a line dated outside its posting period is reported in a note.
-Accrual basis only; budgets are not pulled.
+Accrual basis only. Budgets are read from ``Budgets`` and ``BudgetsMachine``
+(one header per account and year, one row per month); the role needs
+"Transactions - Set Up Budgets" to read them.
 
 **Change tracking.** ``changed_months`` combines two checks:
 
@@ -63,6 +65,7 @@ from .reports import (
     account_name,
     amount,
     balance_sheet_cells,
+    budget_rows,
     flag,
     iso_date,
     ledger_rows,
@@ -93,6 +96,16 @@ LEDGER_SELECT = (
 MASTER_TABLES = (  # (entity, SuiteQL record)
     ("Account", "account"), ("Customer", "customer"), ("Vendor", "vendor"), ("Item", "item"),
     ("Currency", "currency"),
+)
+BUDGET_SQL = (
+    "SELECT b.id AS header_id, b.year AS year_id, BUILTIN.DF(b.year) AS year_name,"
+    " b.category AS category_id, BUILTIN.DF(b.category) AS category_name,"
+    " b.account AS account_id, BUILTIN.DF(b.account) AS account_name,"
+    " b.subsidiary AS subsidiary_id, b.class AS class_id, b.department AS department_id,"
+    " b.location AS location_id, b.customer AS customer_id, b.accountingbook AS book_id,"
+    " bm.period AS period_id, TO_CHAR(p.startdate, 'YYYY-MM-DD') AS period_start, bm.amount AS amount"
+    " FROM budgets b, budgetsmachine bm, accountingperiod p"
+    " WHERE bm.budget = b.id AND p.id = bm.period"
 )
 AGING = (  # (report, detail report, transaction type, label)
     ("AgedReceivables", "AgedReceivableDetail", "CustInvc", "Invoice"),
@@ -448,6 +461,29 @@ class NetSuiteConnector:
                f" AND t.type = '{tran_type}' AND tal.amountunpaid <> 0" + self._scope() + " ORDER BY t.id")
         return self.client.all(sql)
 
+    def pull_budgets(self, store: SnapshotStore) -> tuple | None:
+        """Every budget this tenant's subsidiary can see, by month.
+
+        Budget records are subsidiary-scoped; an account-wide budget has no
+        subsidiary and is kept for every tenant. With Multi-Book Accounting the
+        primary book's budgets are read (and any budget without a book).
+        """
+        sql = BUDGET_SQL
+        if self.subsidiary_id:
+            sql += f" AND (b.subsidiary IS NULL OR b.subsidiary = {self.subsidiary_id})"
+        book = self.primary_book()
+        if book:
+            sql += f" AND (b.accountingbook IS NULL OR b.accountingbook = {book})"
+        sql += " ORDER BY b.id, p.startdate, bm.period"
+        try:
+            records = self.client.all(sql)
+        except NetSuiteError as exc:
+            if exc.status not in (400, 403):
+                raise
+            self._note(f"budgets could not be read ({exc}); the role needs Transactions - Set Up Budgets")
+            return None
+        return store.write(self.tenant_id, "budget", to_table("budget", budget_rows(records, self.tenant_id)), {})
+
     def pull_reports(self, store: SnapshotStore, start: date, end: date, basis: str = "Accrual",
                      today: date | None = None) -> dict:
         """P&L and balance sheet by month (from the stored ledger), AR and AP aging as of ``today``."""
@@ -492,10 +528,10 @@ class NetSuiteConnector:
         today = min(end, date.today())
         master = self.pull_master_data(store)
         ledger = self.pull_general_ledger(store, start, end, basis, full_history=True)
-        self._note("budgets are not pulled from NetSuite yet")
         return {
             "settings": settings,
             "master_data": master,
+            "budget": self.pull_budgets(store),
             "general_ledger": ledger,
             "reports": self.pull_reports(store, start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),
@@ -538,6 +574,7 @@ class NetSuiteConnector:
         return {
             "settings": self.company_settings(),
             "master_data": self.pull_master_data(store),
+            "budget": self.pull_budgets(store),
             "general_ledger": ledger,
             "reports": self.pull_reports(store, history_start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),

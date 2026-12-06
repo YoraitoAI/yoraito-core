@@ -82,6 +82,34 @@ def periods():
     return out
 
 
+BUDGETS = [  # "FROM budgets b, budgetsmachine bm, accountingperiod p"
+    {"header_id": "501", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "5", "account_name": "Sales", "subsidiary_id": "1",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "1",
+     "period_id": "202604", "period_start": "2026-04-01", "amount": 10000.0},
+    {"header_id": "501", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "5", "account_name": "Sales", "subsidiary_id": "1",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "1",
+     "period_id": "202605", "period_start": "2026-05-01", "amount": 12000.0},
+    {"header_id": "502", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "7", "account_name": "Rent", "subsidiary_id": "1",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "1",
+     "period_id": "202604", "period_start": "2026-04-01", "amount": 300.0},
+    {"header_id": "503", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "5", "account_name": "Sales", "subsidiary_id": "1",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "1",
+     "period_id": "202606", "period_start": "2026-06-01", "amount": 15000.0},
+    {"header_id": "504", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "5", "account_name": "Sales", "subsidiary_id": "2",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "1",
+     "period_id": "202604", "period_start": "2026-04-01", "amount": 999.0},
+    {"header_id": "505", "year_id": "2026", "year_name": "FY 2026", "category_id": "1",
+     "category_name": "Budget", "account_id": "5", "account_name": "Sales", "subsidiary_id": "1",
+     "class_id": None, "department_id": None, "location_id": None, "customer_id": None, "book_id": "2",
+     "period_id": "202604", "period_start": "2026-04-01", "amount": 555.0},
+]
+
+
 def line(lid, account, debit=0, credit=0, sub="1", mainline=False, **extra):
     return {"lid": lid, "account": account, "debit": debit, "credit": credit, "sub": sub,
             "mainline": mainline, **extra}
@@ -191,6 +219,8 @@ class FakeNetSuite:
             return CURRENCIES if self.oneworld else [c for c in CURRENCIES if c["symbol"] != "GBP"]
         if "FROM account ORDER BY id" in sql:
             return ACCOUNTS
+        if "FROM budgets b, budgetsmachine bm, accountingperiod p" in sql:
+            return self.budgets(sql)
         if "FROM accountingperiod" in sql:
             return [{k.upper(): v for k, v in p.items()} for p in periods()]  # result casing can change
         if "FROM accountingbook" in sql:
@@ -216,6 +246,14 @@ class FakeNetSuite:
         if "AS line_id" in sql:
             return self.ledger(sql)
         raise LookupError(f"unexpected query: {sql[:80]}")
+
+    def budgets(self, sql):
+        sub = re.search(r"b\.subsidiary = (\d+)", sql)
+        book = re.search(r"b\.accountingbook = (\d+)", sql)
+        rows = [r for r in BUDGETS
+                if (not sub or r["subsidiary_id"] in (None, sub.group(1)))
+                and (not book or r["book_id"] in (None, book.group(1)))]
+        return sorted(rows, key=lambda r: (int(r["header_id"]), r["period_start"]))
 
     def _scope(self, sql):
         sub = re.search(r"tl\.subsidiary = (\d+)", sql)
@@ -600,6 +638,37 @@ def test_aging_from_open_invoices_and_bills(fake, connector, store):
     assert [r["value_text"] for r in num] == ["INV-2", "INV-3"]
     aging = [sql for sql, _, _ in fake.queries if "amountunpaid <> 0" in sql]
     assert len(aging) == 2 and all("tl.subsidiary = 1" in sql for sql in aging)
+
+
+def test_budgets_from_budgets_and_budgetsmachine(fake, connector, store):
+    connector.pull_all(store, date(2026, 4, 1), AS_OF)
+    rows = store.sql(TENANT, "SELECT * FROM budget ORDER BY budget_id, period_date, account_id").to_pylist()
+    assert len(rows) == 4  # the other subsidiary's and the second book's are not this tenant's
+    assert {r["account_id"] for r in rows} == {"5", "7"}
+    assert {r["budget_id"] for r in rows} == {"netsuite-2026-1-1-0-0-0-0"}
+    assert rows[0]["budget_name"] == "FY 2026 Budget" and rows[0]["entry_type"] == "Monthly"
+    assert rows[0]["active"] is True and rows[0]["source_system"] == "netsuite"
+    assert [(r["period_date"].isoformat(), r["account_id"], float(r["amount"])) for r in rows] == [
+        ("2026-04-01", "5", 10000.0), ("2026-04-01", "7", 300.0), ("2026-05-01", "5", 12000.0),
+        ("2026-06-01", "5", 15000.0)]
+    budget_sql = [sql for sql, _, _ in fake.queries if "FROM budgets b" in sql][0]
+    assert "(b.subsidiary IS NULL OR b.subsidiary = 1)" in budget_sql
+    assert "(b.accountingbook IS NULL OR b.accountingbook = 1)" in budget_sql
+
+
+def test_a_role_without_set_up_budgets_still_syncs(fake, connector, store):
+    original = fake.answer
+
+    def answer(sql):
+        if "FROM budgets b" in sql:
+            raise LookupError("Permission violation: Transactions - Set Up Budgets")
+        return original(sql)
+
+    fake.answer = answer
+    result = connector.pull_all(store, date(2026, 4, 1), AS_OF)
+    assert result["budget"] is None
+    assert any("Transactions - Set Up Budgets" in note for note in result["notes"])
+    assert store.current(TENANT, "general_ledger") is not None
 
 
 def test_changed_months_catches_edits_moves_and_deletions(fake, connector, store):
