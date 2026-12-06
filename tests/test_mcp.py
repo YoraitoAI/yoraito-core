@@ -27,13 +27,16 @@ def test_jsonable_keeps_every_digit():
 def test_audit_records_and_redacts(tmp_path):
     audit = ToolAudit(tmp_path / "tool_calls.jsonl")
     started = datetime.now(timezone.utc)
-    audit.record("sync_pull", {"tenant_id": "qbo-1", "api_key": "abc", "auth": {"token": "t"}}, "ok", started,
+    # Long and distinctive: a short secret can occur by chance inside a SHA-256 digest in the file.
+    secret, token = "sk-live-9f3a7c21e8b44d05", "tok-4d9c1a7e2b"
+    audit.record("sync_pull", {"tenant_id": "qbo-1", "api_key": secret, "auth": {"token": token}}, "ok", started,
                  summary="started")
     audit.record("sync_query", {"sql": "SELECT 1"}, "error", started, error="bad")
     latest, first = audit.entries()
     assert (latest["tool"], latest["status"], latest["error"]) == ("sync_query", "error", "bad")
     assert first["arguments"] == {"tenant_id": "qbo-1", "api_key": "[redacted]", "auth": {"token": "[redacted]"}}
-    assert "abc" not in (tmp_path / "tool_calls.jsonl").read_text()
+    text = (tmp_path / "tool_calls.jsonl").read_text()
+    assert secret not in text and token not in text
     assert audit.verify() == (True, None)
 
 
