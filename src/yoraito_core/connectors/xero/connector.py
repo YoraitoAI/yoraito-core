@@ -36,7 +36,7 @@ from ...storage import SnapshotStore
 from ..base import BASES, CompanySettings, FullSyncRequired
 from ..quickbooks.pull import report_key
 from .client import XeroClient, XeroNotPermitted, parse_xero_date
-from .reports import aging_cells, journal_rows, report_cell_rows, trial_balance_rows
+from .reports import aging_cells, aging_detail_cells, journal_rows, report_cell_rows, trial_balance_rows
 
 MASTER_ENDPOINTS = [  # (entity, path, response key, paged, params)
     ("Account", "Accounts", "Accounts", False, {}),
@@ -233,7 +233,8 @@ class XeroConnector:
             {"report": "BalanceSheet", **params}, partition=key)
 
         as_of = today or date.today()
-        for name, kind in (("AgedReceivables", "ACCREC"), ("AgedPayables", "ACCPAY")):
+        for name, detail_name, kind in (("AgedReceivables", "AgedReceivableDetail", "ACCREC"),
+                                        ("AgedPayables", "AgedPayableDetail", "ACCPAY")):
             invoices = list(self.client.paged("Invoices", "Invoices", {
                 "where": f'Type=="{kind}" AND Status=="AUTHORISED"'}))
             key = report_key(name, report_date=as_of.isoformat())
@@ -242,6 +243,12 @@ class XeroConnector:
                 to_table("report_cells", aging_cells(invoices, self.tenant_id, name, key, as_of,
                                                      settings.home_currency)),
                 {"report": name, "report_date": as_of.isoformat()}, partition=key)
+            detail_key = report_key(detail_name, report_date=as_of.isoformat())
+            results[detail_name] = store.write(
+                self.tenant_id, "report_cells",
+                to_table("report_cells", aging_detail_cells(invoices, kind, self.tenant_id, detail_name,
+                                                             detail_key, as_of, settings.home_currency)),
+                {"report": detail_name, "report_date": as_of.isoformat()}, partition=detail_key)
         return results
 
     def pull_trial_balance(self, store: SnapshotStore, as_of: date, basis: str = "Accrual") -> tuple:
