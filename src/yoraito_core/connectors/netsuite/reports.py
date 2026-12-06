@@ -136,6 +136,49 @@ def account_name(account: dict, account_id: str) -> str:
             or account.get("accountsearchdisplayname") or account_id)
 
 
+def budget_rows(records: list[dict], tenant_id: str) -> list[dict]:
+    """One row per NetSuite budget line, ready for the ``budget`` table.
+
+    NetSuite keeps one ``Budgets`` header per account, fiscal year, category and
+    combination of dimensions (subsidiary, class, department, location,
+    customer), and the monthly amounts in ``BudgetsMachine``. One header is
+    therefore not one budget; the ``budget_id`` here groups the headers that
+    share a year, category and dimensions, so the budget covers every account.
+    """
+    rows = []
+    for record in records:
+        period = iso_date(record.get("period_start"))
+        year_id = str(record.get("year_id") or "").strip()
+        account_id = str(record.get("account_id") or "").strip()
+        if period is None or not year_id or not account_id:
+            continue
+        dimensions = [str(record.get(key) or "").strip()
+                      for key in ("subsidiary_id", "class_id", "department_id", "location_id", "customer_id")]
+        group = f"netsuite-{year_id}-{str(record.get('category_id') or 'budget').strip()}"
+        if any(dimensions):
+            group += "-" + "-".join(dimension or "0" for dimension in dimensions)
+        name = " ".join(str(value) for value in (record.get("year_name"), record.get("category_name")) if value)
+        header_id = str(record.get("header_id") or "").strip()
+        rows.append({
+            "tenant_id": tenant_id,
+            "source_system": SOURCE,
+            "budget_id": group,
+            "budget_name": name or year_id,
+            "budget_type": record.get("category_name") or "Budget",
+            "entry_type": "Monthly",
+            "active": True,
+            "period_date": period,
+            "account_id": account_id,
+            "account_name": record.get("account_name"),
+            "class_id": str(record.get("class_id") or "") or None,
+            "location_id": str(record.get("location_id") or "") or None,
+            "customer_id": str(record.get("customer_id") or "") or None,
+            "amount": amount(record.get("amount")),
+            "source_ref": f"netsuite:budget/{header_id}#period={record.get('period_id')}",
+        })
+    return rows
+
+
 # -- general ledger -------------------------------------------------------------------------
 
 CUSTOMER_TYPES = {"CustInvc", "CustPymt", "CustCred", "CashSale", "CashRfnd", "CustDep", "CustRfnd", "RtnAuth"}
