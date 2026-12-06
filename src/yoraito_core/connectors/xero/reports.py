@@ -254,3 +254,83 @@ def _aging_row(tenant_id, report_name, report_key, as_of, currency, row_index, k
         "value_text": f"{value:.2f}" if value else None, "value_amount": value if value else None,
         "source_ref": f"xero:Invoices?aged={as_of.isoformat()}#row={row_index}",
     } for i, (title, value) in enumerate(zip(titles, values), start=1)]
+
+
+def aging_detail_cells(invoices: list[dict], kind: str, tenant_id: str, report_name: str, report_key: str,
+                       as_of: date, currency: str) -> list[dict]:
+    """One row per open Xero invoice or bill, in sections by age.
+
+    Xero's API ages one contact at a time, so this is built from the same open
+    documents used for the summary. Amounts are converted to the base currency.
+    """
+    titles = ("Date", "Transaction Type", "Num", "Name", "Due Date", "Past Due", "Amount", "Open Balance")
+    section_titles = ("Current", "1 - 30 days past due", "31 - 60 days past due", "61 - 90 days past due",
+                      "91 or more days past due")
+    prepared = []
+    for invoice in invoices:
+        due = parse_xero_date(invoice.get("DueDate")) or parse_xero_date(invoice.get("Date"))
+        owed = parse_json_amount(invoice.get("AmountDue") or 0)
+        if owed == 0 or due is None:
+            continue
+        rate = parse_json_amount(invoice.get("CurrencyRate") or 1) or Decimal(1)
+        owed = (owed / rate).quantize(Decimal("0.01"))
+        total = (parse_json_amount(invoice.get("Total") or 0) / rate).quantize(Decimal("0.01"))
+        days = (as_of - due).days
+        bucket = 0 if days <= 0 else 1 if days <= 30 else 2 if days <= 60 else 3 if days <= 90 else 4
+        contact = invoice.get("Contact") or {}
+        prepared.append({
+            "_id": str(invoice.get("InvoiceID") or ""),
+            "_number": str(invoice.get("InvoiceNumber") or ""),
+            "_date": str(invoice.get("Date") or ""),
+            "_due": due.isoformat(),
+            "_days": days,
+            "_bucket": bucket,
+            "_total": total,
+            "_balance": owed,
+            "_contact": str(contact.get("Name") or ""),
+            "_type": "Invoice" if kind == "ACCREC" else "Bill",
+        })
+
+    out: list[dict] = []
+    index = 0
+
+    def add(kind_row: str, group: str | None, path: str, label: str, ref: str | None,
+            texts: list[str], amounts: list[Decimal | None]) -> None:
+        nonlocal index
+        index += 1
+        for column_index, title in enumerate(titles, start=1):
+            amount = amounts[column_index - 1]
+            out.append({
+                "tenant_id": tenant_id, "source_system": "xero", "report_name": report_name,
+                "report_key": report_key, "start_date": None, "end_date": as_of, "basis": None,
+                "currency": currency, "row_index": index, "row_kind": kind_row,
+                "row_group": group, "row_path": path or None, "row_label": label, "row_ref": ref,
+                "column_index": column_index, "column_key": title, "column_title": title,
+                "column_start": None, "column_end": None,
+                "value_text": texts[column_index - 1] or None, "value_amount": amount,
+                "source_ref": f"xero:Invoices?aged={as_of.isoformat()}&detail=1#row={index}&col={column_index}",
+            })
+
+    for bucket, title in enumerate(section_titles):
+        docs = sorted((item for item in prepared if item["_bucket"] == bucket),
+                      key=lambda item: (item["_due"], item["_id"]))
+        for item in docs:
+            add("data", title, title, item["_contact"], item["_id"],
+                [item["_date"], item["_type"], item["_number"], item["_contact"], item["_due"],
+                 str(max(item["_days"], 0)), f"{item['_total']:.2f}", f"{item['_balance']:.2f}"],
+                [None] * 6 + [item["_total"], item["_balance"]])
+        if docs:
+            add("summary", title, title, f"Total for {title}", None,
+                ["", "", "", "", "", "",
+                 f"{sum((item['_total'] for item in docs), Decimal(0)):.2f}",
+                 f"{sum((item['_balance'] for item in docs), Decimal(0)):.2f}"],
+                [None] * 6 + [sum((item["_total"] for item in docs), Decimal(0)),
+                              sum((item["_balance"] for item in docs), Decimal(0))])
+
+    add("summary", "GrandTotal", "", "TOTAL", None,
+        ["", "", "", "", "", "",
+         f"{sum((item['_total'] for item in prepared), Decimal(0)):.2f}",
+         f"{sum((item['_balance'] for item in prepared), Decimal(0)):.2f}"],
+        [None] * 6 + [sum((item["_total"] for item in prepared), Decimal(0)),
+                      sum((item["_balance"] for item in prepared), Decimal(0))])
+    return out

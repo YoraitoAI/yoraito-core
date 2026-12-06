@@ -15,7 +15,8 @@ from yoraito_core.connectors.xero.client import (
     XeroClient, XeroDailyLimit, XeroNotPermitted, parse_xero_date,
 )
 from yoraito_core.connectors.xero.connector import XeroConnector, pnl_requests, _months
-from yoraito_core.connectors.xero.reports import aging_cells, journal_rows, report_cell_rows, trial_balance_rows
+from yoraito_core.connectors.xero.reports import (aging_cells, aging_detail_cells, journal_rows, report_cell_rows,
+                                                   trial_balance_rows)
 from yoraito_core.ledger import to_table
 from yoraito_core.ratelimit import RateLimiter
 from yoraito_core.secretstore import MemorySecretStore
@@ -362,6 +363,23 @@ def test_aging_from_open_invoices():
     assert total["Total"] == Decimal("1200.00")
 
 
+def test_aging_detail_from_open_invoices():
+    invoices = [
+        {"InvoiceID": "inv-1", "InvoiceNumber": "INV-1", "Type": "ACCREC", "Date": ms(date(2026, 8, 1)),
+         "Contact": {"ContactID": "c-1", "Name": "Acme"}, "DueDate": ms(date(2026, 9, 20)),
+         "Total": 1000.0, "AmountDue": 1000.0},
+        {"InvoiceID": "inv-2", "InvoiceNumber": "INV-2", "Type": "ACCREC", "Date": ms(date(2026, 11, 1)),
+         "Contact": {"ContactID": "c-1", "Name": "Acme"}, "DueDate": ms(date(2026, 12, 1)),
+         "Total": 160.0, "AmountDue": 160.0, "CurrencyRate": 0.8},
+    ]
+    rows = aging_detail_cells(invoices, "ACCREC", "xero-t", "AgedReceivableDetail", "k",
+                              date(2026, 10, 31), "NZD")
+    assert {r["row_ref"] for r in rows if r["row_kind"] == "data"} == {"inv-1", "inv-2"}
+    total = {r["column_title"]: r["value_amount"] for r in rows if r["row_group"] == "GrandTotal"}
+    assert total["Open Balance"] == Decimal("1200.00")
+    assert any(r["row_group"] == "31 - 60 days past due" for r in rows)
+
+
 def test_journal_lines():
     accounts = {a["AccountID"]: a for a in ACCOUNTS}
     rows = journal_rows(JOURNALS, "xero-t", "Maple", "NZD", accounts, [REGION],
@@ -404,7 +422,8 @@ def test_pull_all(xero, auth, tmp_path):
     _, budget = store.read(tenant, "budget")
     assert budget.num_rows == 2 and budget.column("amount").to_pylist()[0] == Decimal("1200.0000")
     reports = {i.params["report"] for i in store.current(tenant, "report_cells")}
-    assert reports == {"ProfitAndLoss", "BalanceSheet", "AgedReceivables", "AgedPayables"}
+    assert reports == {"ProfitAndLoss", "BalanceSheet", "AgedReceivables", "AgedReceivableDetail",
+                       "AgedPayables", "AgedPayableDetail"}
     _, tb = store.read(tenant, "trial_balance")
     assert tb.num_rows == 3
     assert {i.partition for i in store.current(tenant, "master_data")} >= {"Account", "Contact", "Organisation"}
