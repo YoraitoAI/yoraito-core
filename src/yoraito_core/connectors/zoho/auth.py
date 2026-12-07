@@ -50,8 +50,13 @@ DEFAULT_API_DOMAIN = "https://www.zohoapis.com"
 # Read-only: organisation settings and items, chart of accounts and journals,
 # contacts, invoices, bills.
 SCOPES = ",".join([
+    # Everything the connector reads: documents, reports, ledger, master data and projects.
     "ZohoBooks.settings.READ", "ZohoBooks.accountants.READ", "ZohoBooks.contacts.READ",
-    "ZohoBooks.invoices.READ", "ZohoBooks.bills.READ",
+    "ZohoBooks.invoices.READ", "ZohoBooks.bills.READ", "ZohoBooks.creditnotes.READ",
+    "ZohoBooks.debitnotes.READ", "ZohoBooks.customerpayments.READ", "ZohoBooks.vendorpayments.READ",
+    "ZohoBooks.banking.READ", "ZohoBooks.expenses.READ", "ZohoBooks.estimates.READ",
+    "ZohoBooks.projects.READ", "ZohoBooks.purchaseorders.READ", "ZohoBooks.salesorders.READ",
+    "ZohoBooks.deliverychallans.READ",
 ])
 EXPIRY_MARGIN_SECONDS = 300
 
