@@ -176,6 +176,10 @@ def test_authorize_url_asks_read_only_scopes():
     scopes = query["scope"][0].split(",")
     assert all(s.endswith(".READ") for s in scopes)
     assert "ZohoBooks.accountants.READ" in scopes
+    assert {"ZohoBooks.creditnotes.READ", "ZohoBooks.debitnotes.READ", "ZohoBooks.customerpayments.READ",
+            "ZohoBooks.vendorpayments.READ", "ZohoBooks.banking.READ", "ZohoBooks.expenses.READ",
+            "ZohoBooks.estimates.READ", "ZohoBooks.projects.READ", "ZohoBooks.purchaseorders.READ",
+            "ZohoBooks.salesorders.READ", "ZohoBooks.deliverychallans.READ"} <= set(scopes)
 
 
 def test_code_goes_to_the_users_data_centre(fake, login, auth):
