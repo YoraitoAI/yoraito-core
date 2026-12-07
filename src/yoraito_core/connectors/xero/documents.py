@@ -16,6 +16,16 @@ from ..documents import as_amount, row, write_documents
 from .client import XeroClient, XeroError
 from .reports import parse_xero_date
 
+CENT4 = Decimal("0.0001")
+
+
+def _base(value, rate) -> Decimal | None:
+    """A transaction-currency amount in the organisation's base currency."""
+    if value is None:
+        return None
+    return (as_amount(value) / (rate or Decimal(1))).quantize(CENT4)
+
+
 INVOICE_TYPES = {
     "ACCREC": "Invoice", "ACCPAY": "Bill", "ACCRECCREDIT": "Credit Note", "ACCPAYCREDIT": "Bill Credit",
 }
@@ -46,9 +56,10 @@ def _invoice_rows(records: list[dict], tenant_id: str) -> list[dict]:
         if not document_id or day is None:
             continue
         contact_id, contact_name = _contact(record)
-        total = as_amount(record.get("Total"))
-        due = as_amount(record.get("AmountDue")) if record.get("AmountDue") is not None else None
-        paid = as_amount(record.get("AmountPaid")) if record.get("AmountPaid") is not None else None
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        total = _base(record.get("Total"), rate) or Decimal(0)
+        due = _base(record.get("AmountDue"), rate)
+        paid = _base(record.get("AmountPaid"), rate)
         source_type = str(record.get("Type") or "")
         rows.append(row(
             tenant_id=tenant_id, source_system="xero", document_id=f"Invoice:{document_id}",
@@ -58,7 +69,7 @@ def _invoice_rows(records: list[dict], tenant_id: str) -> list[dict]:
             contact_type=("Customer" if source_type in ("ACCREC", "ACCRECCREDIT")
                           else "Vendor" if source_type in ("ACCPAY", "ACCPAYCREDIT") else None),
             status=_title(record.get("Status")), currency=record.get("CurrencyCode"),
-            exchange_rate=record.get("CurrencyRate"), total=total, amount_paid=paid, amount_due=due,
+            exchange_rate=rate, total=total, amount_paid=paid, amount_due=due,
             reference=record.get("Reference"), memo=record.get("Reference"),
             updated_at=record.get("UpdatedDateUTC"), source_ref=f"xero:Invoice/{document_id}",
         ))
@@ -75,6 +86,8 @@ def _payment_rows(records: list[dict], tenant_id: str) -> list[dict]:
         invoice = record.get("Invoice") or record.get("CreditNote") or {}
         contact = invoice.get("Contact") if isinstance(invoice, dict) else {}
         contact = contact if isinstance(contact, dict) else {}
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        amount = _base(record.get("Amount"), rate) or Decimal(0)
         rows.append(row(
             tenant_id=tenant_id, source_system="xero", document_id=f"Payment:{document_id}",
             document_type="Payment", source_type="PAYMENT", document_number=record.get("Reference"),
@@ -83,8 +96,7 @@ def _payment_rows(records: list[dict], tenant_id: str) -> list[dict]:
             contact_type=("Customer" if invoice.get("Type") in ("ACCREC", "ACCRECCREDIT")
                           else "Vendor" if invoice.get("Type") in ("ACCPAY", "ACCPAYCREDIT") else None),
             status=_title(record.get("Status")), currency=record.get("CurrencyCode"),
-            exchange_rate=record.get("CurrencyRate"), total=as_amount(record.get("Amount")),
-            amount_paid=as_amount(record.get("Amount")), reference=record.get("Reference"),
+            exchange_rate=rate, total=amount, amount_paid=amount, reference=record.get("Reference"),
             source_ref=f"xero:Payment/{document_id}",
         ))
     return rows
@@ -99,6 +111,8 @@ def _bank_rows(records: list[dict], tenant_id: str) -> list[dict]:
             continue
         contact_id, contact_name = _contact(record)
         source_type = str(record.get("Type") or "")
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        total = _base(record.get("Total"), rate) or Decimal(0)
         rows.append(row(
             tenant_id=tenant_id, source_system="xero", document_id=f"BankTransaction:{document_id}",
             document_type=BANK_TYPES.get(source_type, "Bank Transaction"), source_type=source_type,
@@ -106,8 +120,7 @@ def _bank_rows(records: list[dict], tenant_id: str) -> list[dict]:
             contact_name=contact_name,
             contact_type=("Customer" if source_type == "RECEIVE" else "Vendor" if source_type == "SPEND" else None),
             status=_title(record.get("Status")), currency=record.get("CurrencyCode"),
-            exchange_rate=record.get("CurrencyRate"), total=as_amount(record.get("Total")),
-            amount_paid=as_amount(record.get("Total")),
+            exchange_rate=rate, total=total, amount_paid=total,
             reference=record.get("Reference"), memo=record.get("Reference"),
             updated_at=record.get("UpdatedDateUTC"), source_ref=f"xero:BankTransaction/{document_id}",
         ))
@@ -122,14 +135,15 @@ def _purchase_order_rows(records: list[dict], tenant_id: str) -> list[dict]:
         if not document_id or day is None:
             continue
         contact_id, contact_name = _contact(record)
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
         rows.append(row(
             tenant_id=tenant_id, source_system="xero", document_id=f"PurchaseOrder:{document_id}",
             document_type="Purchase Order", source_type="PURCHASEORDER",
             document_number=record.get("PurchaseOrderNumber"), document_date=day,
             due_date=parse_xero_date(record.get("DeliveryDate")), contact_id=contact_id,
             contact_name=contact_name, contact_type="Vendor", status=_title(record.get("Status")),
-            currency=record.get("CurrencyCode"), exchange_rate=record.get("CurrencyRate"),
-            total=as_amount(record.get("Total")), reference=record.get("Reference"),
+            currency=record.get("CurrencyCode"), exchange_rate=rate,
+            total=_base(record.get("Total"), rate) or Decimal(0), reference=record.get("Reference"),
             updated_at=record.get("UpdatedDateUTC"), source_ref=f"xero:PurchaseOrder/{document_id}",
         ))
     return rows

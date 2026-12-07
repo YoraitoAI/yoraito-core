@@ -484,3 +484,16 @@ def test_incremental_uses_journal_numbers(xero, auth, tmp_path):
     assert sum(september.column("amount").to_pylist()) == 0
     info, created = result["general_ledger"]["Accrual.2026-10"]
     assert not created  # October did not change
+
+
+def test_document_amounts_are_converted_to_the_base_currency():
+    from yoraito_core.connectors.xero.documents import _invoice_rows
+
+    rows = _invoice_rows([{"InvoiceID": "fx-1", "Type": "ACCREC", "InvoiceNumber": "FX-1",
+                           "Date": ms(date(2026, 9, 5)), "Total": 1000.0, "AmountDue": 160.0,
+                           "AmountPaid": 840.0, "CurrencyRate": 0.8, "CurrencyCode": "USD",
+                           "Contact": {"ContactID": "c-1", "Name": "Acme"}}], "xero-t")
+    row = rows[0]
+    assert (row["total"], row["amount_due"], row["amount_paid"]) == (Decimal("1250.0000"), Decimal("200.0000"),
+                                                                    Decimal("1050.0000"))
+    assert row["currency"] == "USD" and row["exchange_rate"] == Decimal("0.80000000")

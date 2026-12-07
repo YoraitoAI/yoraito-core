@@ -69,9 +69,18 @@ def document_rows(records: list[dict], document_type: str, contact_type: str | N
                             "customer_id")
         contact_name = _first(record, "customer_name" if customer else "vendor_name", "contact_name",
                               "vendor_name", "customer_name")
-        total = _amount(record, "bcy_total", "total", "bcy_amount", "amount")
-        due = _amount(record, "bcy_balance", "balance")
-        paid = _amount(record, "bcy_amount_paid", "amount_paid")
+        rate = as_amount(record.get("exchange_rate")) or 1
+        total = _amount(record, "bcy_total")
+        if total is None:
+            total = (_amount(record, "total", "amount") or 0) * rate
+        due = _amount(record, "bcy_balance")
+        if due is None:
+            due = _amount(record, "balance")
+            due = None if due is None else due * rate
+        paid = _amount(record, "bcy_amount_paid")
+        if paid is None:
+            paid = _amount(record, "amount_paid")
+            paid = None if paid is None else paid * rate
         if paid is None and due is not None and total is not None:
             paid = total - due
         currency = _first(record, "currency_code", "currency")

@@ -352,3 +352,14 @@ def test_changed_months_is_unknown(connector, store):
 def test_cash_basis_is_refused(connector, store):
     with pytest.raises(ValueError, match="accrual"):
         connector.pull_general_ledger(store, date(2026, 4, 1), AS_OF, basis="Cash")
+
+
+def test_document_amounts_are_converted_to_the_base_currency():
+    from yoraito_core.connectors.zoho.documents import document_rows
+
+    rows = document_rows([{"invoice_id": "fx-1", "invoice_number": "FX-1", "date": "2026-09-05",
+                           "customer_id": "cust1", "customer_name": "Acme", "status": "unpaid",
+                           "total": 100, "balance": 40, "exchange_rate": 83, "currency_code": "USD"}],
+                         "Invoice", "Customer", "zoho-t")
+    row = rows[0]
+    assert (row["total"], row["amount_due"], row["amount_paid"]) == (Decimal(8300), Decimal(3320), Decimal(4980))
