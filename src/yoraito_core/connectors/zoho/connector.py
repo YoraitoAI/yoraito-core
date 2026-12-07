@@ -141,6 +141,7 @@ class ZohoConnector:
         for entity, path, key, id_field, name_field, code_field in (
             ("Currency", "settings/currencies", "currencies", "currency_id", "currency_code", "currency_symbol"),
             ("Tax", "settings/taxes", "taxes", "tax_id", "tax_name", "tax_percentage"),
+            ("Project", "projects", "projects", "project_id", "project_name", None),
         ):
             try:
                 records = list(self.client.paged(path, key))

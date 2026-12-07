@@ -185,6 +185,97 @@ def _journal_rows(records: list[dict], tenant_id: str) -> list[dict]:
     return rows
 
 
+def _overpayment_rows(records: list[dict], tenant_id: str) -> list[dict]:
+    rows = []
+    for record in records:
+        document_id = str(record.get("OverpaymentID") or "")
+        day = parse_xero_date(record.get("Date"))
+        if not document_id or day is None:
+            continue
+        contact_id, contact_name = _contact(record)
+        source_type = str(record.get("Type") or "")
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        total = _base(record.get("Total"), rate) or Decimal(0)
+        due = _base(record.get("RemainingCredit"), rate)
+        rows.append(row(
+            tenant_id=tenant_id, source_system="xero", document_id=f"Overpayment:{document_id}",
+            document_type="Overpayment", source_type=source_type, document_number=record.get("Reference"),
+            document_date=day, contact_id=contact_id, contact_name=contact_name,
+            contact_type=("Customer" if source_type.startswith("RECEIVE") else
+                          "Vendor" if source_type.startswith("SPEND") else None),
+            status=_title(record.get("Status")), currency=record.get("CurrencyCode"), exchange_rate=rate,
+            total=total, amount_paid=(total - due) if due is not None else None, amount_due=due,
+            reference=record.get("Reference"), updated_at=record.get("UpdatedDateUTC"),
+            source_ref=f"xero:Overpayment/{document_id}",
+        ))
+    return rows
+
+
+def _prepayment_rows(records: list[dict], tenant_id: str) -> list[dict]:
+    rows = []
+    for record in records:
+        document_id = str(record.get("PrepaymentID") or "")
+        day = parse_xero_date(record.get("Date"))
+        if not document_id or day is None:
+            continue
+        contact_id, contact_name = _contact(record)
+        source_type = str(record.get("Type") or "")
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        total = _base(record.get("Total"), rate) or Decimal(0)
+        due = _base(record.get("RemainingCredit"), rate)
+        rows.append(row(
+            tenant_id=tenant_id, source_system="xero", document_id=f"Prepayment:{document_id}",
+            document_type="Prepayment", source_type=source_type, document_number=record.get("Reference"),
+            document_date=day, contact_id=contact_id, contact_name=contact_name,
+            contact_type=("Customer" if source_type.startswith("RECEIVE") else
+                          "Vendor" if source_type.startswith("SPEND") else None),
+            status=_title(record.get("Status")), currency=record.get("CurrencyCode"), exchange_rate=rate,
+            total=total, amount_paid=(total - due) if due is not None else None, amount_due=due,
+            reference=record.get("Reference"), updated_at=record.get("UpdatedDateUTC"),
+            source_ref=f"xero:Prepayment/{document_id}",
+        ))
+    return rows
+
+
+def _batch_payment_rows(records: list[dict], tenant_id: str) -> list[dict]:
+    rows = []
+    for record in records:
+        document_id = str(record.get("BatchPaymentID") or "")
+        day = parse_xero_date(record.get("Date"))
+        if not document_id or day is None:
+            continue
+        rows.append(row(
+            tenant_id=tenant_id, source_system="xero", document_id=f"BatchPayment:{document_id}",
+            document_type="Batch Payment", source_type="BATCHPAYMENT", document_number=record.get("Reference"),
+            document_date=day, status=_title(record.get("Status")),
+            total=as_amount(record.get("TotalAmount")), amount_paid=as_amount(record.get("TotalAmount")),
+            reference=record.get("Reference"), updated_at=record.get("UpdatedDateUTC"),
+            source_ref=f"xero:BatchPayment/{document_id}",
+        ))
+    return rows
+
+
+def _quote_rows(records: list[dict], tenant_id: str) -> list[dict]:
+    rows = []
+    for record in records:
+        document_id = str(record.get("QuoteID") or "")
+        day = parse_xero_date(record.get("Date"))
+        if not document_id or day is None:
+            continue
+        contact_id, contact_name = _contact(record)
+        rate = as_amount(record.get("CurrencyRate")) or Decimal(1)
+        rows.append(row(
+            tenant_id=tenant_id, source_system="xero", document_id=f"Quote:{document_id}",
+            document_type="Quote", source_type="QUOTE", document_number=record.get("QuoteNumber"),
+            document_date=day, due_date=parse_xero_date(record.get("ExpiryDate")), contact_id=contact_id,
+            contact_name=contact_name, contact_type="Customer", status=_title(record.get("Status")),
+            currency=record.get("CurrencyCode"), exchange_rate=rate,
+            total=_base(record.get("Total"), rate) or Decimal(0), reference=record.get("Reference"),
+            updated_at=record.get("UpdatedDateUTC"), source_ref=f"xero:Quote/{document_id}",
+        ))
+    return rows
+
+
 def _filtered(records: list[dict], start: date, end: date) -> list[dict]:
     out = []
     for record in records:
@@ -205,6 +296,10 @@ def pull_documents(client: XeroClient, store: SnapshotStore, start: date, end: d
         ("PurchaseOrders", "PurchaseOrders", _purchase_order_rows),
         ("ManualJournals", "ManualJournals", _journal_rows),
         ("BankTransfers", "BankTransfers", _transfer_rows),
+        ("Overpayments", "Overpayments", _overpayment_rows),
+        ("Prepayments", "Prepayments", _prepayment_rows),
+        ("BatchPayments", "BatchPayments", _batch_payment_rows),
+        ("Quotes", "Quotes", _quote_rows),
     ):
         try:
             if path == "Invoices":  # the one endpoint whose date filter Xero documents

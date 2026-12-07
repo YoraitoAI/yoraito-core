@@ -497,3 +497,28 @@ def test_document_amounts_are_converted_to_the_base_currency():
     assert (row["total"], row["amount_due"], row["amount_paid"]) == (Decimal("1250.0000"), Decimal("200.0000"),
                                                                     Decimal("1050.0000"))
     assert row["currency"] == "USD" and row["exchange_rate"] == Decimal("0.80000000")
+
+
+def test_overpayments_prepayments_batch_payments_and_quotes_become_documents():
+    from yoraito_core.connectors.xero.documents import (
+        _batch_payment_rows, _overpayment_rows, _prepayment_rows, _quote_rows,
+    )
+
+    contact = {"ContactID": "c-1", "Name": "Acme"}
+    over = _overpayment_rows([{"OverpaymentID": "op-1", "Type": "RECEIVE-OVERPAYMENT",
+                               "Date": ms(date(2026, 10, 1)), "Total": 100.0, "RemainingCredit": 40.0,
+                               "Status": "AUTHORISED", "CurrencyCode": "NZD", "CurrencyRate": 1.0,
+                               "Contact": contact}], "xero-t")[0]
+    assert (over["document_type"], over["amount_due"], over["contact_type"]) == ("Overpayment", Decimal("40.0000"),
+                                                                                "Customer")
+    pre = _prepayment_rows([{"PrepaymentID": "pp-1", "Type": "SPEND-PREPAYMENT",
+                             "Date": ms(date(2026, 10, 2)), "Total": 200.0, "RemainingCredit": 200.0,
+                             "Contact": contact}], "xero-t")[0]
+    assert (pre["document_type"], pre["contact_type"]) == ("Prepayment", "Vendor")
+    batch = _batch_payment_rows([{"BatchPaymentID": "bp-1", "Date": ms(date(2026, 10, 3)),
+                                  "TotalAmount": 300.0, "Status": "AUTHORISED"}], "xero-t")[0]
+    assert (batch["document_type"], batch["total"]) == ("Batch Payment", Decimal("300.0000"))
+    quote = _quote_rows([{"QuoteID": "q-1", "QuoteNumber": "Q-1", "Date": ms(date(2026, 10, 4)),
+                          "ExpiryDate": ms(date(2026, 11, 3)), "Contact": contact, "Total": 500.0,
+                          "Status": "SENT", "CurrencyCode": "NZD", "CurrencyRate": 1.0}], "xero-t")[0]
+    assert (quote["document_type"], quote["document_number"], quote["contact_type"]) == ("Quote", "Q-1", "Customer")

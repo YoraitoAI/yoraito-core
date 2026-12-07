@@ -25,6 +25,12 @@ ENDPOINTS = (  # (path, response key, document type, contact type)
     ("expenses", "expenses", "Expense", "Vendor"),
     ("purchaseorders", "purchaseorders", "Purchase Order", "Vendor"),
     ("salesorders", "salesorders", "Sales Order", "Customer"),
+    ("estimates", "estimates", "Estimate", "Customer"),
+    ("retainerinvoices", "retainerinvoices", "Retainer Invoice", "Customer"),
+    ("deliverychallans", "deliverychallans", "Delivery Challan", "Customer"),
+    ("recurringinvoices", "recurringinvoices", "Recurring Invoice", "Customer"),
+    ("recurringbills", "recurringbills", "Recurring Bill", "Vendor"),
+    ("recurringexpenses", "recurringexpenses", "Recurring Expense", "Vendor"),
 )
 STATUS = {
     "draft": "Draft", "sent": "Sent", "viewed": "Viewed", "overdue": "Overdue", "paid": "Paid",
@@ -60,8 +66,11 @@ def document_rows(records: list[dict], document_type: str, contact_type: str | N
     for record in records:
         document_id = str(_first(record, "invoice_id", "bill_id", "creditnote_id", "vendor_credit_id",
                                  "vendorcredit_id", "payment_id", "transaction_id", "journal_id", "expense_id",
-                                 "purchaseorder_id", "salesorder_id") or "")
-        day = as_date(_first(record, "date", "journal_date", "transaction_date"))
+                                 "purchaseorder_id", "salesorder_id", "estimate_id", "retainerinvoice_id",
+                                 "deliverychallan_id", "recurring_invoice_id", "recurring_bill_id",
+                                 "recurring_expense_id") or "")
+        day = as_date(_first(record, "date", "journal_date", "transaction_date", "start_date",
+                             "next_invoice_date", "next_bill_date"))
         if not document_id or day is None:
             continue
         customer = contact_type == "Customer"
@@ -90,8 +99,10 @@ def document_rows(records: list[dict], document_type: str, contact_type: str | N
             document_number=_first(record, "invoice_number", "bill_number", "creditnote_number",
                                     "vendor_credit_number", "vendorcredit_number", "payment_number",
                                     "journal_number", "expense_number", "purchaseorder_number",
-                                    "salesorder_number", "reference_number"),
-            document_date=day, due_date=as_date(_first(record, "due_date", "delivery_date")),
+                                    "salesorder_number", "estimate_number", "retainerinvoice_number",
+                                    "deliverychallan_number", "recurrence_name", "recurring_invoice_number",
+                                    "recurring_bill_number", "recurring_expense_number", "reference_number"),
+            document_date=day, due_date=as_date(_first(record, "due_date", "delivery_date", "expiry_date")),
             contact_id=contact_id, contact_name=contact_name,
             contact_type=contact_type if (contact_id or contact_name) else None,
             status=_title(_first(record, "status")), currency=currency,
