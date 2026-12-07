@@ -549,6 +549,11 @@ def test_ledger_signs_and_what_is_left_out(connector, store):
     assert invoice["currency"] == "GBP" and invoice["source_ref"] == "sage:ledger_entries/t-inv1-1"
     assert any("budgets" in n for n in result["notes"])
     assert any("services" in n for n in result["notes"])  # 403 on services: skipped, not fatal
+    documents = {r["document_id"]: r for r in store.sql(TENANT, "SELECT * FROM documents").to_pylist()}
+    assert len(documents) == 7  # 5 sales invoices in the window and 2 purchase invoices
+    assert (documents["Invoice:si-1"]["status"], documents["Invoice:si-1"]["amount_due"],
+            documents["Invoice:si-1"]["contact_name"]) == ("Unpaid", Decimal("2400.0000"), "Acme Ltd")
+    assert documents["Bill:pi-1"]["document_number"] == "PI-1"
 
 
 def test_ledger_entry_without_a_transaction_fails_loudly():

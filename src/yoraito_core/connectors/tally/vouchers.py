@@ -102,6 +102,7 @@ class Entry:
     keyed_debit: bool | None   # ISDEEMEDPOSITIVE
     currency: str | None
     rate: Decimal | None
+    cost_centre: str | None = None
 
 
 def _first(voucher: ET.Element, *tags: str) -> list[ET.Element]:
@@ -114,8 +115,11 @@ def _first(voucher: ET.Element, *tags: str) -> list[ET.Element]:
 
 def _entry(elem: ET.Element) -> Entry:
     amount = parse_tally_amount(text(elem, "AMOUNT"))
+    centres = {text(allocation, "NAME").strip() for allocation in elem.findall("COSTCENTREALLOCATIONS.LIST")}
+    centres = {name for name in centres if name}
     return Entry(ledger=text(elem, "LEDGERNAME"), debit=-amount.base, keyed_debit=yes(text(elem, "ISDEEMEDPOSITIVE")),
-                 currency=amount.currency, rate=amount.rate)
+                 currency=amount.currency, rate=amount.rate,
+                 cost_centre=next(iter(centres)) if len(centres) == 1 else None)
 
 
 def voucher_entries(voucher: ET.Element, stats: VoucherStats | None = None) -> list[Entry]:
@@ -197,7 +201,8 @@ def ledger_rows(vouchers: list[ET.Element], chart: Chart, types: VoucherTypes, t
                 "exchange_rate": entry.rate, "entity_name": company_name,
                 "contact_type": contact.party if contact else None, "contact_id": contact.id if contact else None,
                 "contact_name": contact.name if contact else None,
-                "class_id": None, "class_name": None, "location_id": None, "location_name": None,
+                "class_id": f"cc:{entry.cost_centre}" if entry.cost_centre else None,
+                "class_name": entry.cost_centre, "location_id": None, "location_name": None,
                 "memo": narration, "is_adjustment": None, "is_deleted": False, "updated_at": None,
                 "source_ref": f"tally:voucher/{transaction_id}#vchtype={type_name}&entry={index}",
             })

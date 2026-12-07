@@ -11,6 +11,9 @@
     Name lists (accounts, customers, vendors, employees, items, classes,
     locations, terms, payment methods, tax codes and rates, company info): key
     fields typed, the full source record kept as JSON.
+``documents``
+    One row per transaction header: invoices, bills, payments, credit notes, purchase orders,
+    journals, bank transactions and the like, normalized across systems.
 ``budget``
     One row per budget, account, period and dimension.
 ``report_cells``
@@ -103,6 +106,8 @@ GENERAL_LEDGER = pa.schema(
         pa.field("class_name", pa.string()),
         pa.field("location_id", pa.string()),
         pa.field("location_name", pa.string()),
+        pa.field("department_id", pa.string()),
+        pa.field("department_name", pa.string()),
         pa.field("memo", pa.string()),
         pa.field("is_adjustment", pa.bool_()),
         pa.field("is_deleted", pa.bool_(), nullable=False),
@@ -144,6 +149,36 @@ BUDGET = pa.schema(
         pa.field("location_id", pa.string()),
         pa.field("customer_id", pa.string()),
         pa.field("amount", AMOUNT, nullable=False),
+        pa.field("source_ref", pa.string(), nullable=False),
+    ]
+)
+
+DOCUMENTS = pa.schema(
+    [
+        pa.field("tenant_id", pa.string(), nullable=False),
+        pa.field("source_system", pa.string(), nullable=False),
+        pa.field("document_id", pa.string(), nullable=False),
+        # Normalized type: Invoice, Bill, Credit Note, Bill Credit, Payment, Receipt, Refund,
+        # Journal, Purchase Order, Sales Order, Bank Transaction, Deposit, Transfer, Expense, Other.
+        pa.field("document_type", pa.string(), nullable=False),
+        # The source system's own name for the type (SalesReceipt, ACCREC, CustInvc, ...).
+        pa.field("source_type", pa.string()),
+        pa.field("document_number", pa.string()),
+        pa.field("document_date", pa.date32(), nullable=False),
+        pa.field("due_date", pa.date32()),
+        pa.field("contact_id", pa.string()),
+        pa.field("contact_name", pa.string()),
+        pa.field("contact_type", pa.string()),
+        pa.field("status", pa.string()),
+        pa.field("currency", pa.string()),
+        pa.field("exchange_rate", pa.decimal128(18, 8)),
+        pa.field("total", AMOUNT, nullable=False),
+        pa.field("amount_paid", AMOUNT),
+        pa.field("amount_due", AMOUNT),
+        pa.field("reference", pa.string()),
+        pa.field("memo", pa.string()),
+        pa.field("created_at", pa.timestamp("us", tz="UTC")),
+        pa.field("updated_at", pa.timestamp("us", tz="UTC")),
         pa.field("source_ref", pa.string(), nullable=False),
     ]
 )
@@ -292,6 +327,7 @@ DATASETS: dict[str, pa.Schema] = {
     "trial_balance": TRIAL_BALANCE,
     "general_ledger": GENERAL_LEDGER,
     "master_data": MASTER_DATA,
+    "documents": DOCUMENTS,
     "budget": BUDGET,
     "report_cells": REPORT_CELLS,
     "consolidation_group": CONSOLIDATION_GROUP,

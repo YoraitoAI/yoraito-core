@@ -57,14 +57,15 @@ class Connector(Protocol):
     def company_settings(self) -> CompanySettings: ...
 
     def pull_all(self, store: SnapshotStore, start: date, end: date, basis: str = "Accrual") -> dict:
-        """Everything for ``start``..``end``: master data, budgets, the
-        general ledger by month, reports and the trial balance at ``end``."""
+        """Everything for ``start``..``end``: master data, budgets, documents,
+        the general ledger by month, reports and the trial balance at ``end``."""
         ...
 
     def pull_recent(self, store: SnapshotStore, months: Iterable[str], history_start: date, end: date,
                     today: date, basis: str = "Accrual") -> dict:
-        """An incremental sync: master data, budgets, reports and the trial
-        balance, and the general ledger for ``months`` (``YYYY-MM``) only."""
+        """An incremental sync: master data, budgets, documents and reports for
+        ``months`` (``YYYY-MM``), the trial balance, and the general ledger for
+        those months only."""
         ...
 
     def changed_months(self, store: SnapshotStore, since: datetime, now: datetime) -> set[str] | None:

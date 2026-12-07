@@ -59,6 +59,7 @@ from ...storage import SnapshotStore
 from ..base import CompanySettings, FullSyncRequired, ledger_months
 from ..quickbooks.pull import report_key
 from .client import NetSuiteClient, NetSuiteError, SuiteQLTooManyResults
+from .documents import pull_documents
 from .reports import (
     aging_detail_cells,
     aging_summary_cells,
@@ -91,11 +92,13 @@ LEDGER_SELECT = (
     " BUILTIN.DF(t.entity) AS tran_entity_name, tl.id AS line_id, tl.memo AS line_memo,"
     " tl.entity AS line_entity, BUILTIN.DF(tl.entity) AS line_entity_name, tl.class AS class_id,"
     " BUILTIN.DF(tl.class) AS class_name, tl.location AS location_id, BUILTIN.DF(tl.location) AS location_name,"
+    " tl.department AS department_id, BUILTIN.DF(tl.department) AS department_name,"
     " tal.account AS account, tal.debit AS debit, tal.credit AS credit"
 )
 MASTER_TABLES = (  # (entity, SuiteQL record)
     ("Account", "account"), ("Customer", "customer"), ("Vendor", "vendor"), ("Item", "item"),
-    ("Currency", "currency"),
+    ("Employee", "employee"), ("Department", "department"), ("Class", "classification"),
+    ("Location", "location"), ("Currency", "currency"),
 )
 BUDGET_SQL = (
     "SELECT b.id AS header_id, b.year AS year_id, BUILTIN.DF(b.year) AS year_name,"
@@ -319,7 +322,13 @@ class NetSuiteConnector:
             elif entity == "Currency":
                 records = list(self.currencies().values())
             else:
-                records = self.client.all(f"SELECT * FROM {record} ORDER BY id")
+                try:
+                    records = self.client.all(f"SELECT * FROM {record} ORDER BY id")
+                except NetSuiteError as exc:
+                    if exc.status not in (400, 403):
+                        raise
+                    self._note(f"NetSuite's {entity} list could not be read ({exc}); it was not pulled")
+                    continue
             lists[entity] = [self._row(entity, r) for r in records]
         if self.subsidiaries():
             lists["Subsidiary"] = [self._row("Subsidiary", s) for s in self.subsidiaries()]
@@ -340,6 +349,11 @@ class NetSuiteConnector:
                                     r.get("fullname"))
         if entity == "Currency":
             return self._master_row(entity, r, r.get("name"), r.get("symbol"))
+        if entity == "Employee":
+            full = " ".join(part for part in (r.get("firstname"), r.get("lastname")) if part)
+            return self._master_row(entity, r, r.get("entityid") or full or r.get("id"), None, full or None)
+        if entity in ("Department", "Class", "Location"):
+            return self._master_row(entity, r, r.get("name"), None, r.get("fullname"))
         if entity == "Subsidiary":
             return self._master_row(entity, r, r.get("name"), None, r.get("fullname"))
         return self._master_row(entity, r, r.get("periodname"), None)
@@ -532,6 +546,7 @@ class NetSuiteConnector:
             "settings": settings,
             "master_data": master,
             "budget": self.pull_budgets(store),
+            "documents": pull_documents(self.client, store, self.tenant_id, self.subsidiary_id, start, end),
             "general_ledger": ledger,
             "reports": self.pull_reports(store, start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),
@@ -571,10 +586,18 @@ class NetSuiteConnector:
         _check_basis(basis)
         months = sorted(set(months))
         ledger = self._pull_months(store, months, end, basis) if months else {}
+        first = date(int(months[0][:4]), int(months[0][5:7]), 1) if months else end
+        if months:
+            year, month = int(months[-1][:4]), int(months[-1][5:7])
+            last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+        else:
+            last = end
         return {
             "settings": self.company_settings(),
             "master_data": self.pull_master_data(store),
             "budget": self.pull_budgets(store),
+            "documents": pull_documents(self.client, store, self.tenant_id, self.subsidiary_id, first,
+                                         min(last, end)),
             "general_ledger": ledger,
             "reports": self.pull_reports(store, history_start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),

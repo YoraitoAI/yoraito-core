@@ -16,7 +16,7 @@ Yoraito Core provides the common building blocks used across all Yoraito micro-s
 
 | Module | Purpose |
 |---|---|
-| `yoraito_core.storage`, `yoraito_core.ledger` | Parquet snapshots per tenant and dataset, partitioned where it helps (the ledger by month, reports by parameters), queried with DuckDB, including SQL across datasets; trial balance diff. Tables: `general_ledger`, `trial_balance`, `master_data`, `budget`, `report_cells`, with `DECIMAL(18,4)` amounts and a `source_ref` on every row |
+| `yoraito_core.storage`, `yoraito_core.ledger` | Parquet snapshots per tenant and dataset, partitioned where it helps (the ledger by month, reports by parameters), queried with DuckDB, including SQL across datasets; trial balance diff. Tables: `general_ledger`, `trial_balance`, `master_data`, `documents`, `budget`, `report_cells`, with `DECIMAL(18,4)` amounts and a `source_ref` on every row |
 | `yoraito_core.secretstore` | OS keychain (macOS Keychain, Windows Credential Manager, Secret Service), splitting values Windows cannot hold in one entry |
 | `yoraito_core.installkey`, `yoraito_core.localapi` | Per-install key and request guard for a tool's API on 127.0.0.1 (Host allowlist, Origin check, no CORS) |
 | `yoraito_core.oauth` | OAuth `state`, PKCE, single-use pending logins, sealed token handoff |

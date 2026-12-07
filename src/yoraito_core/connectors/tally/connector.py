@@ -45,6 +45,7 @@ from ...storage import SnapshotStore
 from ..base import CompanySettings
 from ..quickbooks.pull import report_key
 from .client import TallyClient, TallyCompanyNotOpen, TallyResponseError
+from .documents import pull_documents
 from .masters import (
     ZERO,
     Account,
@@ -293,6 +294,7 @@ class TallyConnector:
             vouchers = self.client.vouchers(first, last, settings.books_from)
             rows = ledger_rows(vouchers, chart, types, self.tenant_id, settings.name, settings.home_currency,
                                first, last, stats)
+            pull_documents(store, self.tenant_id, vouchers, chart, types, first, last)
             rows += self._stock_rows(first, min(last, today))
             partition = f"{basis}.{first:%Y-%m}"
             results[partition] = store.write(
