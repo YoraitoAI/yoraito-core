@@ -145,7 +145,7 @@ class FakeXero:
                 {"AccountID": SALES, "AccountCode": "200", "BudgetBalances": [{"Period": "2026-09", "Amount": 1200.0},
                                                                               {"Period": "2026-10", "Amount": 1200.0}]}]}]})
         if name == "Invoices":
-            if "where" in q:  # open invoices for aging
+            if "where" in q and ("ACCREC" in q["where"] or "ACCPAY" in q["where"]):  # open invoices for aging
                 kind = "ACCREC" if "ACCREC" in q["where"] else "ACCPAY"
                 if page > 1 or kind == "ACCPAY":
                     return ok({"Invoices": []})
@@ -157,10 +157,26 @@ class FakeXero:
             if page > 1:
                 return ok({"Invoices": []})
             return ok({"Invoices": [
-                {"InvoiceID": "inv-1", "Type": "ACCREC", "Contact": {"ContactID": "c-1", "Name": "Acme"}},
-                {"InvoiceID": "bill-1", "Type": "ACCPAY", "Contact": {"ContactID": "v-1", "Name": "Landlord"}}]})
-        if name in ("CreditNotes", "BankTransactions", "Payments"):
-            return ok({name: []})
+                {"InvoiceID": "inv-1", "Type": "ACCREC", "InvoiceNumber": "INV-1", "Date": ms(date(2026, 9, 5)),
+                 "DueDate": ms(date(2026, 10, 5)), "Contact": {"ContactID": "c-1", "Name": "Acme"},
+                 "Status": "AUTHORISED", "Total": 1000.0, "AmountDue": 1000.0, "AmountPaid": 0.0,
+                 "CurrencyCode": "NZD", "Reference": "September work"},
+                {"InvoiceID": "bill-1", "Type": "ACCPAY", "InvoiceNumber": "BILL-1", "Date": ms(date(2026, 10, 1)),
+                 "DueDate": ms(date(2026, 10, 31)), "Contact": {"ContactID": "v-1", "Name": "Landlord"},
+                 "Status": "PAID", "Total": 600.0, "AmountDue": 0.0, "AmountPaid": 600.0,
+                 "CurrencyCode": "NZD"}]})
+        if name == "CreditNotes":
+            return ok({"CreditNotes": [] if page > 1 else []})
+        if name == "Payments":
+            return ok({"Payments": [] if page > 1 else [
+                {"PaymentID": "pay-1", "Date": ms(date(2026, 10, 3)), "Amount": 600.0,
+                 "Status": "AUTHORISED", "CurrencyCode": "NZD", "Reference": "PAY-1",
+                 "Invoice": {"Type": "ACCPAY", "Contact": {"ContactID": "v-1", "Name": "Landlord"}}}]})
+        if name == "BankTransactions":
+            return ok({"BankTransactions": [] if page > 1 else [
+                {"BankTransactionID": "bt-1", "Type": "RECEIVE", "Date": ms(date(2026, 9, 30)), "Total": 250.0,
+                 "Contact": {"ContactID": "c-1", "Name": "Acme"}, "Status": "AUTHORISED",
+                 "CurrencyCode": "NZD", "Reference": "DEP-1"}]})
         if name == "Journals":
             if not self.journals_allowed:
                 return httpx.Response(403, json={"Title": "Forbidden", "Detail": "AuthorizationUnsuccessful"})
@@ -421,6 +437,15 @@ def test_pull_all(xero, auth, tmp_path):
     assert sorted(customers.column("contact_name").to_pylist()) == ["Acme", "Landlord"]
     _, budget = store.read(tenant, "budget")
     assert budget.num_rows == 2 and budget.column("amount").to_pylist()[0] == Decimal("1200.0000")
+    _, documents = store.read_current(tenant, "documents")
+    found = {r["document_id"]: r for r in documents.to_pylist()}
+    assert set(found) == {"Invoice:inv-1", "Invoice:bill-1", "Payment:pay-1", "BankTransaction:bt-1"}
+    assert (found["Invoice:inv-1"]["document_type"], found["Invoice:inv-1"]["status"],
+            found["Invoice:inv-1"]["contact_name"]) == ("Invoice", "Authorised", "Acme")
+    assert (found["Invoice:bill-1"]["document_type"], found["Invoice:bill-1"]["amount_due"]) == \
+        ("Bill", Decimal("0.0000"))
+    assert found["Payment:pay-1"]["document_type"] == "Payment"
+    assert found["BankTransaction:bt-1"]["document_type"] == "Receipt"
     reports = {i.params["report"] for i in store.current(tenant, "report_cells")}
     assert reports == {"ProfitAndLoss", "BalanceSheet", "AgedReceivables", "AgedReceivableDetail",
                        "AgedPayables", "AgedPayableDetail"}

@@ -239,6 +239,8 @@ class FakeNetSuite:
             return [{"id": "401", "itemid": "W-1", "displayname": "Widget", "isinactive": "F"}]
         if "lastmodifieddate >=" in sql:
             return self.changed(sql)
+        if "AS type_name" in sql:
+            return self.documents(sql)
         if "amountunpaid <> 0" in sql:
             return self.aging(sql)
         if "AS ym" in sql:
@@ -308,6 +310,24 @@ class FakeNetSuite:
         return [{"tran_id": str(t["id"]), "trandate": t["trandate"], "posting": t["posting"]}
                 for t in self.transactions if t["lastmodified"] >= after
                 and (sub is None or any(ln["sub"] == sub for ln in t["lines"]))]
+
+    def documents(self, sql):
+        sub = re.search(r"tl\.subsidiary = (\d+)", sql)
+        rows = []
+        for t in self.transactions:
+            if sub and not any(ln["sub"] == sub.group(1) for ln in t["lines"]):
+                continue
+            total = sum(float(ln["debit"]) for ln in t["lines"])
+            unpaid = float(t.get("unpaid") or 0)
+            rows.append({
+                "tran_id": str(t["id"]), "tranid": t["tranid"], "tran_type": t["type"],
+                "type_name": TYPE_NAMES[t["type"]], "trandate": t["trandate"], "duedate": t.get("duedate"),
+                "entity": t.get("entity"), "entity_name": NAMES.get(t.get("entity")),
+                "status_name": "Open" if unpaid else "Paid In Full", "status_id": "open",
+                "currency": t["currency"], "exchangerate": t["exchangerate"], "foreigntotal": total,
+                "amountunpaid": unpaid, "memo": t.get("memo"),
+                "createddate": t["trandate"] + "T09:00:00", "lastmodifieddate": t["lastmodified"]})
+        return sorted(rows, key=lambda r: int(r["tran_id"]))
 
     def aging(self, sql):
         kind = re.search(r"t\.type = '(\w+)'", sql).group(1)
@@ -712,8 +732,13 @@ def test_oneworld_subsidiary_is_its_own_tenant_in_its_own_currency(fake, client,
     tb = store.sql(uk.tenant_id, "SELECT sum(debit) AS d, sum(credit) AS c FROM trial_balance").to_pylist()[0]
     assert tb["d"] == tb["c"] == Decimal(800)
     financial = [sql for sql, _, _ in fake.queries
-                 if any(k in sql for k in ("AS line_id", "AS ym", "amountunpaid", "lastmodifieddate"))]
+                 if any(k in sql for k in ("AS line_id", "AS ym", "amountunpaid", "lastmodifieddate"))
+                 and "AS type_name" not in sql]
     assert financial and all("tl.subsidiary = 2" in sql for sql in financial)
+    documents = [sql for sql, _, _ in fake.queries if "AS type_name" in sql]
+    assert documents and all("tl.subsidiary = 2" in sql for sql in documents)
+    found = store.sql(uk.tenant_id, "SELECT * FROM documents").to_pylist()
+    assert [(r["document_number"], r["document_type"]) for r in found] == [("JE-UK", "Journal")]
     assert store.tenants() == [uk.tenant_id]  # nothing written to the parent's tenant
 
 
@@ -757,7 +782,9 @@ def test_a_range_over_the_row_cap_is_split(store, tmp_path):
 
 def test_master_data(connector, store):
     result = connector.pull_master_data(store)
-    assert set(result) == {"Account", "Customer", "Vendor", "Item", "Currency", "Subsidiary", "AccountingPeriod"}
+    assert set(result) == {"Account", "Customer", "Vendor", "Item", "Currency", "Subsidiary", "AccountingPeriod",
+                           "Class", "Location"}
+    assert any("Employee list could not be read" in note for note in connector.notes)
     rows = {(r["entity_type"], r["entity_id"]): r for r in store.sql(TENANT, "SELECT * FROM master_data").to_pylist()}
     assert rows[("Account", "9")]["active"] is False and rows[("Account", "1")]["code"] == "1000"
     assert rows[("Customer", "201")]["name"] == "Acme" and rows[("Currency", "2")]["code"] == "GBP"

@@ -49,6 +49,7 @@ from ...storage import SnapshotStore
 from ..base import CompanySettings, FullSyncRequired, ledger_months
 from ..quickbooks.pull import report_key
 from .client import SageClient, SageError, SageNotPermitted
+from .documents import pull_documents
 from .reports import (
     account_info,
     aging_detail_cells,
@@ -214,11 +215,14 @@ class SageConnector:
                                          c.get("reference"), active(c))
                         for c in self.client.paged("contacts", {"attributes": "all"})],
         }
-        for entity, path, what in (("Product", "products", "products"), ("Service", "services", "services")):
+        for entity, path, what in (("Product", "products", "products"), ("Service", "services", "services"),
+                                   ("TaxRate", "tax_rates", "tax rates")):
             records = self._optional(path, what)
             if records is not None:
                 lists[entity] = [self._master_row(entity, r, str(r.get("id") or ""),
-                                                  r.get("description") or r.get("displayed_as"), r.get("item_code"),
+                                                  r.get("description") or r.get("displayed_as") or r.get("name"),
+                                                  r.get("item_code") or (str(r["percentage"])
+                                                                         if r.get("percentage") is not None else None),
                                                   active(r)) for r in records]
         business = {**self.business(), "financial_settings": self.financial_settings()}
         lists["Business"] = [self._master_row("Business", business, self.account_id,
@@ -386,6 +390,7 @@ class SageConnector:
         return {
             "settings": settings,
             "master_data": master,
+            "documents": pull_documents(self.client, store, start, end),
             "general_ledger": ledger,
             "reports": reports,
             "trial_balance": self.pull_trial_balance(store, today, basis),
@@ -421,9 +426,17 @@ class SageConnector:
             ledger.update(self.pull_general_ledger(store, first, min(last, end), basis))
         self._budget_note()
         master = self.pull_master_data(store)
+        documents = {}
+        keys = sorted(set(m for m in months if _first(m) <= end))
+        if keys:
+            first = _first(keys[0])
+            year, month = int(keys[-1][:4]), int(keys[-1][5:7])
+            last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+            documents = pull_documents(self.client, store, first, min(last, end))
         return {
             "settings": self.company_settings(),
             "master_data": master,
+            "documents": documents,
             "general_ledger": ledger,
             "reports": self.pull_reports(store, history_start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),

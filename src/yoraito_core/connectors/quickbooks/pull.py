@@ -27,6 +27,7 @@ from ...ledger import to_table
 from ..base import BASES, CompanySettings
 from ...storage import SnapshotInfo, SnapshotStore
 from .client import QboClient, QboError
+from .documents import pull_documents
 from .masterdata import MASTER_ENTITIES, budget_rows, master_data_rows, month_number
 from .reports import (
     check_balance_sheet,
@@ -254,6 +255,7 @@ def pull_all(client: QboClient, store: SnapshotStore, start: date, end: date, ba
         "settings": settings,
         "master_data": master,
         "budget": pull_budgets(client, store),
+        "documents": pull_documents(client, store, start, end),
         "general_ledger": pull_general_ledger(client, store, start, end, basis, settings, accounts),
         "reports": pull_reports(client, store, start, end, basis),
         "trial_balance": pull_trial_balance(client, store, end, basis, settings.fiscal_year_start_month, accounts),

@@ -109,15 +109,16 @@ class FakeZoho:
                                                               "status": "active"}]})
         if path == "invoices":
             inv2 = {"invoice_id": "inv2", "invoice_number": "INV-2", "customer_id": "cust1", "customer_name": "Acme",
-                    "status": params["status"], "date": "2026-09-05", "due_date": "2026-10-05", "total": 5000,
+                    "status": params.get("status", "overdue"), "date": "2026-09-05", "due_date": "2026-10-05", "total": 5000,
                     "balance": 5000, "currency_code": "INR", "exchange_rate": 1}
             # INV-2 is both overdue and unpaid: listed twice, counted once.
-            return httpx.Response(200, json={**ok, "invoices": [inv2] if params["status"] in ("overdue", "unpaid") else []})
+            status = params.get("status")
+            return httpx.Response(200, json={**ok, "invoices": [inv2] if status in (None, "overdue", "unpaid") else []})
         if path == "bills":
             bill = {"bill_id": "bill1", "bill_number": "BILL-1", "vendor_id": "v1", "vendor_name": "Supplier Co",
                     "status": "overdue", "date": "2026-10-02", "due_date": "2026-10-17", "total": 2000,
                     "balance": 2000, "currency_code": "INR", "exchange_rate": 1}
-            return httpx.Response(200, json={**ok, "bills": [bill] if params["status"] == "overdue" else []})
+            return httpx.Response(200, json={**ok, "bills": [bill] if params.get("status") in (None, "overdue") else []})
         return httpx.Response(404, json={"code": 5, "message": "Invalid URL Passed"})
 
 
@@ -282,6 +283,11 @@ def test_pull_all_builds_the_ledger_from_every_account(connector, store):
     assert bill["account_classification"] == "Expense" and bill["currency"] == "INR"
     assert bill["debit"] == Decimal(2000) and bill["doc_number"] == "BILL-1"
     assert any("budgets" in n for n in result["notes"])
+    documents = {r["document_id"]: r for r in table(store, "documents", "SELECT * FROM documents")}
+    assert set(documents) == {"Invoice:inv2", "Bill:bill1"}
+    assert (documents["Invoice:inv2"]["document_number"], documents["Invoice:inv2"]["status"],
+            documents["Invoice:inv2"]["amount_due"]) == ("INV-2", "Overdue", Decimal(5000))
+    assert documents["Bill:bill1"]["contact_name"] == "Supplier Co"
 
 
 def test_trial_balance_balances_with_earlier_years_in_retained_earnings(connector, store):

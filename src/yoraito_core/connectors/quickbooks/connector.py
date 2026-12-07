@@ -9,6 +9,7 @@ from datetime import date, datetime
 from ...storage import SnapshotStore
 from ..base import CompanySettings, FullSyncRequired, ledger_months
 from .client import CdcWindowExpired, QboClient
+from .documents import pull_documents
 from .pull import (
     company_settings,
     pull_all,
@@ -65,10 +66,14 @@ class QuickBooksConnector:
         for key in sorted(set(months)):
             start, stop = _month_bounds(key)
             ledger.update(pull_general_ledger(self.client, store, start, stop, basis, settings, accounts))
+        keys = sorted(set(months))
+        documents = (pull_documents(self.client, store, _month_bounds(keys[0])[0], _month_bounds(keys[-1])[1])
+                     if keys else {})
         return {
             "settings": settings,
             "master_data": master,
             "budget": pull_budgets(self.client, store),
+            "documents": documents,
             "general_ledger": ledger,
             "reports": pull_reports(self.client, store, history_start, end, basis),
             "trial_balance": pull_trial_balance(self.client, store, today, basis,

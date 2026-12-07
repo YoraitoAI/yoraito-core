@@ -240,6 +240,8 @@ def ledger_rows(items: Iterable[dict], accounts: dict[str, dict], periods: dict[
             "class_name": item.get("class_name") or None,
             "location_id": str(item["location_id"]) if item.get("location_id") else None,
             "location_name": item.get("location_name") or None,
+            "department_id": str(item["department_id"]) if item.get("department_id") else None,
+            "department_name": item.get("department_name") or None,
             "memo": item.get("line_memo") or item.get("tran_memo") or None,
             "is_adjustment": flag(period.get("isadjust")) if period else None,
             "is_deleted": False, "updated_at": None,

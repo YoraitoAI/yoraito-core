@@ -33,6 +33,20 @@ class FakeCompany:
             "Class": [{"Id": "5000000000000123", "Name": "West", "Active": True}],
             "Department": [{"Id": "2", "Name": "Denver", "Active": True}],
             "Budget": BUDGET_QUERY["QueryResponse"]["Budget"],
+            "Invoice": [{"Id": "9001", "DocNumber": "INV-9001", "TxnDate": "2026-09-20",
+                         "DueDate": "2026-10-20", "CustomerRef": {"value": "58", "name": "Acme"},
+                         "TotalAmt": 1200.0, "Balance": 1200.0, "CurrencyRef": {"value": "USD"},
+                         "ExchangeRate": 1.0, "Memo": "September work",
+                         "MetaData": {"CreateTime": "2026-09-20T09:00:00-07:00",
+                                      "LastUpdatedTime": "2026-09-20T09:00:00-07:00"}}],
+            "Bill": [{"Id": "9100", "DocNumber": "BILL-9100", "TxnDate": "2026-10-01",
+                      "DueDate": "2026-10-31", "VendorRef": {"value": "61", "name": "Landlord LLC"},
+                      "TotalAmt": 500.0, "Balance": 0.0, "CurrencyRef": {"value": "USD"}}],
+            "Payment": [{"Id": "9200", "PaymentRefNum": "PAY-9200", "TxnDate": "2026-10-05",
+                         "CustomerRef": {"value": "58", "name": "Acme"}, "TotalAmt": 1200.0,
+                         "CurrencyRef": {"value": "USD"}}],
+            "Transfer": [{"Id": "9300", "TxnDate": "2026-09-30", "Amount": 100.0,
+                          "FromAccountRef": {"value": "35"}, "ToAccountRef": {"value": "36"}}],
         }
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -125,6 +139,18 @@ def test_pull_all(company, client, tmp_path):
 
     _, budget = store.read(TENANT, "budget")
     assert budget.num_rows == 3
+
+    _, documents = store.read_current(TENANT, "documents")
+    assert documents.num_rows == 4
+    found = {r["document_id"]: r for r in documents.to_pylist()}
+    invoice = found["Invoice:9001"]
+    assert (invoice["document_type"], invoice["document_number"], invoice["contact_name"], invoice["status"]) == \
+        ("Invoice", "INV-9001", "Acme", "Open")
+    assert (invoice["total"], invoice["amount_due"], invoice["currency"]) == (Decimal("1200"), Decimal("1200"), "USD")
+    assert found["Bill:9100"]["status"] == "Paid"
+    assert found["Payment:9200"]["status"] == "Posted"
+    assert found["Transfer:9300"]["document_type"] == "Transfer"
+    assert {i.partition for i in store.current(TENANT, "documents")} == {"2026-09", "2026-10"}
 
     report_partitions = {i.partition for i in store.current(TENANT, "report_cells")}
     pnl_key = report_key("ProfitAndLoss", start_date="2026-09-10", end_date="2026-10-20",

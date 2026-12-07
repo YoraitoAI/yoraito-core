@@ -36,6 +36,7 @@ from ...storage import SnapshotStore
 from ..base import BASES, CompanySettings, FullSyncRequired
 from ..quickbooks.pull import report_key
 from .client import XeroClient, XeroNotPermitted, parse_xero_date
+from .documents import pull_documents
 from .reports import aging_cells, aging_detail_cells, journal_rows, report_cell_rows, trial_balance_rows
 
 MASTER_ENDPOINTS = [  # (entity, path, response key, paged, params)
@@ -324,6 +325,7 @@ class XeroConnector:
             "settings": settings,
             "master_data": self.pull_master_data(store),
             "budget": self.pull_budgets(store, start, end),
+            "documents": pull_documents(self.client, store, start, end),
             "general_ledger": self.pull_general_ledger(store, start, end, basis),
             "reports": self.pull_reports(store, start, end, basis),
             "trial_balance": self.pull_trial_balance(store, end if end <= date.today() else date.today(), basis),
@@ -356,10 +358,17 @@ class XeroConnector:
             # Documents a new journal points at were changed when it was posted.
             contacts = self._contacts(self._since - timedelta(days=1) if self._since else None)
             ledger = self._write_months(store, self._new_journals, months, basis, contacts, keep_stored=True)
+        first = date(int(months[0][:4]), int(months[0][5:7]), 1) if months else end
+        if months:
+            year, month = int(months[-1][:4]), int(months[-1][5:7])
+            last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+        else:
+            last = end
         return {
             "settings": self.company_settings(),
             "master_data": self.pull_master_data(store),
             "budget": self.pull_budgets(store, history_start, end),
+            "documents": pull_documents(self.client, store, first, min(last, end)),
             "general_ledger": ledger,
             # The whole history window: templates read the latest run of each report.
             "reports": self.pull_reports(store, history_start, end, basis, today),

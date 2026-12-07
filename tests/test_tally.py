@@ -561,6 +561,12 @@ def test_general_ledger_signs_and_skipped_vouchers(fake, connector, store):
     assert payment["memo"] == "Rent for October"
     assert all(r["currency"] == "INR" and r["source_system"] == "tally" for r in lines)
 
+    documents = rows(store, "SELECT * FROM documents ORDER BY document_date, document_number")
+    assert {r["document_number"] for r in documents} == {"S-1", "R-1", "P-1", "J-1", "GS-1", "PU-1", "P-2", "J-2",
+                                                        "SO-1"}
+    assert {r["document_type"] for r in documents} >= {"Invoice", "Bill", "Receipt", "Payment", "Journal"}
+    assert all(r["status"] == "Posted" and r["source_system"] == "tally" for r in documents)
+
     notes = " | ".join(result["notes"])
     assert "1 cancelled" in notes and "1 optional" in notes and "1 Sales Order" in notes
     assert "2 ledger entries were keyed on the opposite side" in notes
@@ -764,3 +770,25 @@ def test_changed_months_is_unknown(connector, store):
 def test_cash_basis_is_refused(connector, store):
     with pytest.raises(ValueError, match="accrual"):
         connector.pull_general_ledger(store, date(2026, 4, 1), AS_OF, basis="Cash")
+
+
+def test_a_voucher_entry_keeps_a_single_cost_centre():
+    from xml.etree import ElementTree as ET
+
+    from yoraito_core.connectors.tally.vouchers import voucher_entries
+
+    voucher = ET.fromstring("""
+    <VOUCHER>
+      <ALLLEDGERENTRIES.LIST>
+        <LEDGERNAME>Rent</LEDGERNAME><AMOUNT>-100</AMOUNT>
+        <COSTCENTREALLOCATIONS.LIST><NAME>Marketing</NAME><AMOUNT>100</AMOUNT></COSTCENTREALLOCATIONS.LIST>
+      </ALLLEDGERENTRIES.LIST>
+      <ALLLEDGERENTRIES.LIST>
+        <LEDGERNAME>Cash</LEDGERNAME><AMOUNT>100</AMOUNT>
+        <COSTCENTREALLOCATIONS.LIST><NAME>Marketing</NAME><AMOUNT>60</AMOUNT></COSTCENTREALLOCATIONS.LIST>
+        <COSTCENTREALLOCATIONS.LIST><NAME>Sales</NAME><AMOUNT>40</AMOUNT></COSTCENTREALLOCATIONS.LIST>
+      </ALLLEDGERENTRIES.LIST>
+    </VOUCHER>""")
+    rent, cash = voucher_entries(voucher)
+    assert rent.cost_centre == "Marketing"
+    assert cash.cost_centre is None  # split across two centres, so no single segment

@@ -28,7 +28,8 @@ from ...ledger import to_table
 from ...storage import SnapshotStore
 from ..base import CompanySettings
 from ..quickbooks.pull import report_key
-from .client import ZohoClient
+from .client import ZohoClient, ZohoError
+from .documents import pull_documents
 from .reports import (
     aging_detail_cells,
     aging_summary_cells,
@@ -137,6 +138,19 @@ class ZohoConnector:
             "Organization": [self._master_row("Organization", self.organization(), self.account_id,
                                               self.organization().get("name"), None, True)],
         }
+        for entity, path, key, id_field, name_field, code_field in (
+            ("Currency", "settings/currencies", "currencies", "currency_id", "currency_code", "currency_symbol"),
+            ("Tax", "settings/taxes", "taxes", "tax_id", "tax_name", "tax_percentage"),
+        ):
+            try:
+                records = list(self.client.paged(path, key))
+            except ZohoError as exc:
+                if exc.status in (400, 403, 404):
+                    continue
+                raise
+            lists[entity] = [self._master_row(entity, r, str(r.get(id_field) or ""), r.get(name_field),
+                                              str(r.get(code_field)) if r.get(code_field) is not None else None, True)
+                             for r in records]
         return {entity: store.write(self.tenant_id, "master_data", to_table("master_data", rows),
                                     {"entity": entity}, partition=entity)
                 for entity, rows in lists.items()}
@@ -247,6 +261,7 @@ class ZohoConnector:
         return {
             "settings": settings,
             "master_data": master,
+            "documents": pull_documents(self.client, store, start, end),
             "general_ledger": ledger,
             "reports": self.pull_reports(store, start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),
@@ -261,14 +276,17 @@ class ZohoConnector:
                     today: date, basis: str = "Accrual") -> dict:
         months = sorted(set(months))
         ledger = {}
+        documents = {}
         if months:
             first = date(int(months[0][:4]), int(months[0][5:7]), 1)
             last = month_end(date(int(months[-1][:4]), int(months[-1][5:7]), 1))
             ledger = self.pull_general_ledger(store, first, min(last, end), basis)
+            documents = pull_documents(self.client, store, first, min(last, end))
         self._budget_note()
         return {
             "settings": self.company_settings(),
             "master_data": self.pull_master_data(store),
+            "documents": documents,
             "general_ledger": ledger,
             "reports": self.pull_reports(store, history_start, end, basis, today),
             "trial_balance": self.pull_trial_balance(store, today, basis),
