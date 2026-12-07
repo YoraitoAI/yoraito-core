@@ -363,3 +363,21 @@ def test_document_amounts_are_converted_to_the_base_currency():
                          "Invoice", "Customer", "zoho-t")
     row = rows[0]
     assert (row["total"], row["amount_due"], row["amount_paid"]) == (Decimal(8300), Decimal(3320), Decimal(4980))
+
+
+def test_estimates_and_recurring_documents_are_recognized():
+    from yoraito_core.connectors.zoho.documents import document_rows
+
+    estimate = document_rows([{"estimate_id": "est-1", "estimate_number": "EST-1", "date": "2026-09-01",
+                               "expiry_date": "2026-10-01", "customer_id": "cust1", "customer_name": "Acme",
+                               "status": "sent", "total": 500, "exchange_rate": 1}],
+                             "Estimate", "Customer", "zoho-t")[0]
+    assert (estimate["document_type"], estimate["document_number"], estimate["contact_type"]) == \
+        ("Estimate", "EST-1", "Customer")
+    assert estimate["due_date"] == date(2026, 10, 1)
+    recurring = document_rows([{"recurring_invoice_id": "ri-1", "recurrence_name": "Monthly retainer",
+                                "start_date": "2026-09-01", "customer_id": "cust1", "customer_name": "Acme",
+                                "total": 1000, "exchange_rate": 1, "status": "active"}],
+                              "Recurring Invoice", "Customer", "zoho-t")[0]
+    assert (recurring["document_number"], recurring["document_type"]) == ("Monthly retainer", "Recurring Invoice")
+    assert recurring["document_date"] == date(2026, 9, 1)

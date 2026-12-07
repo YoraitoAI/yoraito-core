@@ -18,6 +18,7 @@ ENDPOINTS = (  # (path, document type, contact type)
     ("other_payments", "Payment", None),
     ("other_receipts", "Receipt", None),
     ("bank_transactions", "Bank Transaction", None),
+    ("bank_transfers", "Transfer", None),
     ("journal_entries", "Journal", None),
 )
 

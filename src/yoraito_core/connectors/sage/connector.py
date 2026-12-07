@@ -216,7 +216,8 @@ class SageConnector:
                         for c in self.client.paged("contacts", {"attributes": "all"})],
         }
         for entity, path, what in (("Product", "products", "products"), ("Service", "services", "services"),
-                                   ("TaxRate", "tax_rates", "tax rates")):
+                                   ("TaxRate", "tax_rates", "tax rates"),
+                                   ("BankAccount", "bank_accounts", "bank accounts")):
             records = self._optional(path, what)
             if records is not None:
                 lists[entity] = [self._master_row(entity, r, str(r.get("id") or ""),
