@@ -41,7 +41,7 @@ def _contact(record: dict) -> tuple[str | None, str | None, str | None]:
     for key, kind in _CONTACTS:
         ref = record.get(key) or {}
         if isinstance(ref, dict) and ref.get("value"):
-            return str(ref["value"]), ref.get("name"), kind
+            return str(ref["value"]), ref.get("name"), ref.get("type") or kind
     return None, None, None
 
 

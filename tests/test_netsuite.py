@@ -325,7 +325,7 @@ class FakeNetSuite:
                 "entity": t.get("entity"), "entity_name": NAMES.get(t.get("entity")),
                 "status_name": "Open" if unpaid else "Paid In Full", "status_id": "open",
                 "currency": t["currency"], "exchangerate": t["exchangerate"], "foreigntotal": total,
-                "amountunpaid": unpaid, "memo": t.get("memo"),
+                "foreignamountunpaid": unpaid, "memo": t.get("memo"),
                 "createddate": t["trandate"] + "T09:00:00", "lastmodifieddate": t["lastmodified"]})
         return sorted(rows, key=lambda r: int(r["tran_id"]))
 
@@ -621,6 +621,9 @@ def test_ledger_rows_and_signs(fake, connector, store):
     assert (rent["location_name"], rent["memo"], rent["is_adjustment"]) == ("HQ", "October rent", False)
     assert all("tal.accountingbook = 1" in sql and "tl.subsidiary = 1" in sql for sql in ledger_queries(fake))
     assert any("2026-10 (2)" in n and "posting period" in n for n in result["notes"])
+    invoice = store.sql(TENANT, "SELECT * FROM documents WHERE document_number = 'INV-2'").to_pylist()[0]
+    assert (invoice["document_type"], invoice["total"], invoice["amount_due"]) == \
+        ("Invoice", Decimal("5500.0000"), Decimal("5500.0000"))
 
 
 def test_trial_balance_balances_with_earlier_years_in_retained_earnings(connector, store):

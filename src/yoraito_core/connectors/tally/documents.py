@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from xml.etree import ElementTree as ET
+# Tally is a local, user-configured server, not an untrusted web endpoint.
+from xml.etree import ElementTree as ET  # nosec B405
 
 from ..documents import row, write_documents
 from .masters import Chart, VoucherTypes, parse_date, text, yes

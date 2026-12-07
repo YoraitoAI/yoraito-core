@@ -85,17 +85,17 @@ def pull_documents(client: NetSuiteClient, store: SnapshotStore, tenant_id: str,
     sql = ("SELECT t.id AS tran_id, t.tranid AS tranid, t.type AS tran_type, BUILTIN.DF(t.type) AS type_name,"
            " TO_CHAR(t.trandate, 'YYYY-MM-DD') AS trandate, TO_CHAR(t.duedate, 'YYYY-MM-DD') AS duedate,"
            " t.entity AS entity, BUILTIN.DF(t.entity) AS entity_name, BUILTIN.DF(t.status) AS status_name,"
-           " t.status AS status_id, t.currency AS currency, t.exchangerate AS exchangerate,"
-           " t.foreigntotal AS foreigntotal, t.amountunpaid AS amountunpaid, t.memo AS memo,"
+           " t.status AS status_id, c.symbol AS currency, t.exchangerate AS exchangerate,"
+           " t.foreigntotal AS foreigntotal, t.foreignamountunpaid AS foreignamountunpaid, t.memo AS memo,"
            " TO_CHAR(t.createddate, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS createddate,"
            " TO_CHAR(t.lastmodifieddate, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS lastmodifieddate"
            " FROM transaction t LEFT JOIN currency c ON c.id = t.currency"
            " WHERE t.voided = 'F'"
-           f" AND t.trandate BETWEEN TO_DATE('{start.isoformat()}', 'YYYY-MM-DD')"
-           f" AND TO_DATE('{end.isoformat()}', 'YYYY-MM-DD')")
+           f" AND t.trandate BETWEEN TO_DATE('{start.isoformat()}', 'YYYY-MM-DD')"  # nosec B608
+           f" AND TO_DATE('{end.isoformat()}', 'YYYY-MM-DD')")  # nosec B608
     if subsidiary_id:
-        sql += (" AND EXISTS (SELECT 1 FROM transactionline tl WHERE tl.transaction = t.id"
-                f" AND tl.subsidiary = {subsidiary_id})")
+        sql += (" AND EXISTS (SELECT 1 FROM transactionline tl WHERE tl.transaction = t.id"  # nosec B608
+                f" AND tl.subsidiary = {subsidiary_id})")  # nosec B608 - validated internal id
     sql += " ORDER BY t.id"
     try:
         records = client.all(sql)
@@ -105,8 +105,9 @@ def pull_documents(client: NetSuiteClient, store: SnapshotStore, tenant_id: str,
             year, month = int(key[:4]), int(key[5:7])
             first = date(year, month, 1)
             last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
-            month_sql = sql.replace(f"TO_DATE('{start.isoformat()}', 'YYYY-MM-DD')",
-                                    f"TO_DATE('{first.isoformat()}', 'YYYY-MM-DD')").replace(
+            month_sql = sql.replace(  # nosec B608
+                f"TO_DATE('{start.isoformat()}', 'YYYY-MM-DD')",
+                f"TO_DATE('{first.isoformat()}', 'YYYY-MM-DD')").replace(
                 f"TO_DATE('{end.isoformat()}', 'YYYY-MM-DD')",
                 f"TO_DATE('{min(last, end).isoformat()}', 'YYYY-MM-DD')")
             try:
