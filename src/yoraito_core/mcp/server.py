@@ -27,6 +27,38 @@ def create_server(name: str, instructions: str, version: str = "") -> MCPServer:
     return MCPServer(name=name, instructions=instructions, version=version)
 
 
+def serve_stdio(server: MCPServer) -> None:
+    """Run an MCPServer over this process's stdin/stdout.
+
+    The SDK's default stdio transport claims file descriptors 0 and 1 and
+    diverts them while it serves the wire. A PyInstaller one-file launcher
+    re-executes itself, and in that layout the diversion can leave the first
+    response buffered until stdin closes, which looks like a hung MCP client.
+    Passing explicit streams skips the diversion and works in a normal Python
+    process and in a one-file build.
+    """
+    import sys
+
+    import anyio
+    from mcp.server.stdio import stdio_server
+
+    if sys.stdin is None or sys.stdout is None:
+        raise RuntimeError("MCP stdio needs a console stdin and stdout")
+
+    async def run() -> None:
+        async with stdio_server(
+            stdin=anyio.wrap_file(sys.stdin),
+            stdout=anyio.wrap_file(sys.stdout),
+        ) as (read_stream, write_stream):
+            await server._lowlevel_server.run(
+                read_stream,
+                write_stream,
+                server._lowlevel_server.create_initialization_options(),
+            )
+
+    anyio.run(run)
+
+
 _TOOL_TYPES = {"string": str, "number": float, "integer": int, "boolean": bool, "object": dict, "array": list}
 
 

@@ -151,3 +151,9 @@ def test_tool_names_without_dots(tmp_path):
 
 def test_boundary_says_numbers_come_from_tools():
     assert "must come from a tool result" in AI_BOUNDARY
+
+
+def test_serve_stdio_is_exported():
+    from yoraito_core.mcp import serve_stdio
+
+    assert callable(serve_stdio)

@@ -29,13 +29,14 @@ __all__ = [
     "audited",
     "create_server",
     "jsonable",
+    "serve_stdio",
     "server_instructions",
 ]
 
 
 def __getattr__(name: str):
     # The server helpers import the MCP SDK; load them only when asked for.
-    if name in ("create_server", "audited"):
+    if name in ("create_server", "audited", "serve_stdio"):
         from . import server
 
         return getattr(server, name)
