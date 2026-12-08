@@ -9,7 +9,9 @@ talk to its own local daemon. This package holds what they all share:
 * :class:`DaemonClient`: calls a tool's daemon on 127.0.0.1 with the
   per-install key, and turns its errors into messages an AI can act on;
 * :func:`create_server` and :func:`audited`: build an ``MCPServer`` and wrap
-  tools so each call is logged and fails cleanly.
+  tools so each call is logged and fails cleanly;
+* :func:`serve_stdio`: run a server over explicit stdin/stdout, including from a
+  PyInstaller one-file build.
 
 The MCP SDK is an optional dependency: ``pip install yoraito-core[mcp]``.
 Only :func:`create_server` and :func:`audited` need it.
