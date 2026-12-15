@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-TOKEN_HOST = "login.microsoftonline.com"
+TOKEN_HOST = "login.microsoftonline.com"  # nosec B105
 API_HOST = "api.businesscentral.dynamics.com"
 _COMPANY = re.compile(r"/companies\(([^)]+)\)/(\w+)$")
 _CLAUSE = re.compile(r"(\w+)\s+(ge|le|gt|lt|eq)\s+(\S+)")
@@ -36,7 +36,7 @@ def default_category(number: str) -> str:
 
 class FakeBusinessCentral:
     def __init__(self, tenant: str = "contoso.onmicrosoft.com", environment: str = "production",
-                 client_id: str = "fake-client", client_secret: str = "fake-secret", page_size: int = 500) -> None:
+                 client_id: str = "fake-client", client_secret: str = "fake-secret", page_size: int = 500) -> None:  # nosec B107
         self.tenant = tenant
         self.environment = environment
         self.client_id = client_id
@@ -106,7 +106,7 @@ class FakeBusinessCentral:
             if form.get("client_id") != [self.client_id] or form.get("client_secret") != [self.client_secret]:
                 return httpx.Response(401, json={"error": "invalid_client",
                                                  "error_description": "AADSTS7000215: Invalid client secret provided."})
-            return httpx.Response(200, json={"token_type": "Bearer", "expires_in": 3599, "access_token": "fake-token"})
+            return httpx.Response(200, json={"token_type": "Bearer", "expires_in": 3599, "access_token": "fake-token"})  # nosec B105
         if request.url.host != API_HOST:
             return httpx.Response(404, json={"error": {"code": "NotFound", "message": "unknown host"}})
         if request.headers.get("Authorization") != "Bearer fake-token":

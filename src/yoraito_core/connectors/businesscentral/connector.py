@@ -269,7 +269,7 @@ class BusinessCentralConnector:
         infos = self.account_infos()
         if not store.current(self.tenant_id, "general_ledger"):
             return [], infos
-        table = store.sql(self.tenant_id, "SELECT account_id, transaction_date, debit - credit AS net, account_code, "
+        table = store.sql(self.tenant_id, "SELECT account_id, transaction_date, debit - credit AS net, account_code, "  # nosec B608
                                           "account_name, account_type, account_classification FROM general_ledger "
                                           f"WHERE source_system = '{SOURCE}'")
         postings = []
