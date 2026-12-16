@@ -15,7 +15,7 @@ Seen on TallyPrime 7.2 with a real company (19 Nov 2026):
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from decimal import Decimal
 
 from .client import TallyClient

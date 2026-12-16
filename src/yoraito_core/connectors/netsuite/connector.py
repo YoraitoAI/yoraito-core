@@ -246,7 +246,7 @@ class NetSuiteConnector:
     def _has_rows(self, record: str) -> bool:
         """Whether a list (classes, locations) has entries; False if the feature is off."""
         try:
-            return bool(self.client.page(f"SELECT id FROM {record} ORDER BY id", 1).get("items"))
+            return bool(self.client.page(f"SELECT id FROM {record} ORDER BY id", 1).get("items"))  # nosec B608 - record is a fixed SuiteQL table name from this module, never input
         except NetSuiteError as exc:
             if exc.status == 400:
                 return False
@@ -323,7 +323,7 @@ class NetSuiteConnector:
                 records = list(self.currencies().values())
             else:
                 try:
-                    records = self.client.all(f"SELECT * FROM {record} ORDER BY id")
+                    records = self.client.all(f"SELECT * FROM {record} ORDER BY id")  # nosec B608 - record comes from the fixed MASTER_TABLES list
                 except NetSuiteError as exc:
                     if exc.status not in (400, 403):
                         raise
@@ -466,7 +466,7 @@ class NetSuiteConnector:
         """Posted, unvoided invoices or bills with an open amount on their A/R or A/P line."""
         if tran_type not in ("CustInvc", "VendBill"):
             raise ValueError(tran_type)
-        sql = ("SELECT t.id AS tran_id, t.tranid AS tranid, TO_CHAR(t.trandate, 'YYYY-MM-DD') AS trandate,"
+        sql = ("SELECT t.id AS tran_id, t.tranid AS tranid, TO_CHAR(t.trandate, 'YYYY-MM-DD') AS trandate,"  # nosec B608 - tran_type is checked against CustInvc/VendBill above; ids go through _id()
                " TO_CHAR(t.duedate, 'YYYY-MM-DD') AS duedate, t.entity AS entity,"
                " BUILTIN.DF(t.entity) AS entity_name, tal.amount AS amount, tal.amountunpaid AS amountunpaid"
                " FROM transaction t, transactionline tl, transactionaccountingline tal"
@@ -563,7 +563,7 @@ class NetSuiteConnector:
         after = since - timedelta(days=1)
         join = (", transactionline tl WHERE tl.transaction = t.id AND tl.subsidiary = "
                 f"{self.subsidiary_id} AND" if self.subsidiary_id else " WHERE")
-        sql = ("SELECT DISTINCT t.id AS tran_id, TO_CHAR(t.trandate, 'YYYY-MM-DD') AS trandate, t.posting AS posting"
+        sql = ("SELECT DISTINCT t.id AS tran_id, TO_CHAR(t.trandate, 'YYYY-MM-DD') AS trandate, t.posting AS posting"  # nosec B608 - subsidiary_id is a number checked by _id(); the date is formatted from a datetime
                f" FROM transaction t{join} t.lastmodifieddate >= "
                f"TO_DATE('{after:%Y-%m-%d %H:%M:%S}', 'YYYY-MM-DD HH24:MI:SS') ORDER BY t.id")
         try:

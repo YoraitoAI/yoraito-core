@@ -204,7 +204,7 @@ class QboClient:
             raise ValueError(f"invalid entity: {entity!r}")
         position = 1
         while True:
-            sql = f"SELECT * FROM {entity}"
+            sql = f"SELECT * FROM {entity}"  # nosec B608 - entity matches _ENTITY; where is built by callers from dates and ids only
             if where:
                 sql += f" WHERE {where}"
             sql += f" STARTPOSITION {position} MAXRESULTS {PAGE_SIZE}"
@@ -217,7 +217,7 @@ class QboClient:
     def count(self, entity: str) -> int:
         if not _ENTITY.match(entity):
             raise ValueError(f"invalid entity: {entity!r}")
-        return int(self.get("query", {"query": f"SELECT COUNT(*) FROM {entity}"})
+        return int(self.get("query", {"query": f"SELECT COUNT(*) FROM {entity}"})  # nosec B608 - entity matches _ENTITY above
                    .get("QueryResponse", {}).get("totalCount", 0))
 
     def company_info(self) -> dict:

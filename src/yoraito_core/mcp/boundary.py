@@ -11,7 +11,8 @@ AI_BOUNDARY = """\
 Rules for using these tools:
 - Every number you report must come from a tool result. Do not calculate, estimate or round figures yourself; \
 if a total or ratio is needed, get it from a tool (for example a SQL query) and quote it as returned.
-- Say where numbers came from: the company, the as-of date or period, and the snapshot id the tool returned.
+- Say where numbers came from: the company, the as-of date or period, and the snapshot id when the tool returned one. \
+If a tool returns no snapshot id, do not mention one.
 - If a tool returns no data or an error, say so plainly. Do not fill gaps with assumptions.
 - Tools that change something (start a sync, change a schedule, write a file) are marked as such. \
 Describe what will happen and let the user confirm before calling them.

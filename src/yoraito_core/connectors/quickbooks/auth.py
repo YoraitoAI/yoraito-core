@@ -39,7 +39,7 @@ import httpx
 from ...secretstore import SecretStore
 
 AUTHORIZE_URL = "https://appcenter.intuit.com/connect/oauth2"
-TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"  # nosec B105 - a public OAuth token endpoint URL, not a secret
 REVOKE_URL = "https://developer.api.intuit.com/v2/oauth2/tokens/revoke"
 SCOPE_ACCOUNTING = "com.intuit.quickbooks.accounting"
 

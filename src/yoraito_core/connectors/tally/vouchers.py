@@ -30,7 +30,7 @@ does not balance is kept and reported.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date

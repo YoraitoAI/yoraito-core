@@ -75,7 +75,7 @@ import httpx
 from ...secretstore import SecretStore
 
 AUTHORIZE_URL = "https://www.sageone.com/oauth2/auth/central"
-TOKEN_URL = "https://oauth.accounting.sage.com/token"
+TOKEN_URL = "https://oauth.accounting.sage.com/token"  # nosec B105 - a public OAuth token endpoint URL, not a secret
 REVOKE_URL = "https://oauth.accounting.sage.com/revoke"
 SCOPE_READONLY = "readonly"
 ACCESS_SECONDS = 300

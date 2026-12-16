@@ -17,6 +17,8 @@ Safety rules that are built in:
 
 from __future__ import annotations
 
+import contextlib
+
 import inspect
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -193,10 +195,8 @@ class ToolRegistry:
         call = ToolCall(name, redact_payload(arguments), started, _now(), ok, error,
                         summary=str(value)[:200] if ok else "")
         if on_call:
-            try:
+            with contextlib.suppress(Exception):  # a tool-call observer that fails must not stop the run
                 on_call(call)
-            except Exception:
-                pass
         return ToolResult(ok, value=value, error=error, call=call)
 
 

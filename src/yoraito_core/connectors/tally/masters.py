@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal

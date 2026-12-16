@@ -40,7 +40,9 @@ def _b64d(text: str) -> bytes:
 
 
 def new_keypair() -> tuple[ec.EllipticCurvePrivateKey, str]:
-    private = ec.generate_private_key(ec.SECP256R1())
+    # P-256 (128-bit security) is the curve the "s1" handoff format is defined with: the relay and every desktop client derive
+    # the same key, and they can run different core versions. A stronger curve is a new format version ("s2"), not a swap here.
+    private = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     public = private.public_key().public_bytes(
         serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
     )
@@ -54,7 +56,7 @@ def _derive(private: ec.EllipticCurvePrivateKey, peer_public: bytes) -> bytes:
 
 
 def seal(payload: dict, recipient_public_b64: str, aad: str) -> str:
-    ephemeral = ec.generate_private_key(ec.SECP256R1())
+    ephemeral = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size  (the "s1" format, see new_keypair)
     key = _derive(ephemeral, _b64d(recipient_public_b64))
     nonce = os.urandom(12)
     ciphertext = AESGCM(key).encrypt(nonce, json.dumps(payload).encode(), aad.encode())

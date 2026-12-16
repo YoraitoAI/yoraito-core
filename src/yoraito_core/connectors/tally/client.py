@@ -90,10 +90,10 @@ import codecs
 import re
 import threading
 import time
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
-from xml.sax.saxutils import escape, quoteattr
+from xml.sax.saxutils import escape, quoteattr  # nosec B406 - escape/quoteattr only write XML; nothing is parsed with xml.sax
 
 import httpx
 
@@ -169,7 +169,7 @@ def parse(content: bytes) -> ET.Element:
     if _DTD.search(text):
         raise TallyResponseError("refusing a response with a DOCTYPE or ENTITY declaration")
     try:
-        return ET.fromstring(text)
+        return ET.fromstring(text)  # nosec B314 - the text was checked above: a DOCTYPE or ENTITY declaration is refused, so no entity expansion
     except ET.ParseError as exc:
         raise TallyResponseError(f"the response is not valid XML ({exc}); first bytes: {text[:120]!r}") from exc
 

@@ -14,6 +14,7 @@ It is deliberately explicit:
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
@@ -66,10 +67,8 @@ class Agent:
         event = AgentEvent(kind, data)
         events.append(event)
         if self.on_event:
-            try:
+            with contextlib.suppress(Exception):  # an event observer that fails must not stop the run
                 self.on_event(event)
-            except Exception:
-                pass
 
     def run(self, request: str, context: Mapping[str, Any] | None = None,
             skill_id: str | None = None) -> AgentResult:

@@ -33,7 +33,7 @@ import httpx
 from ...secretstore import SecretStore
 
 AUTHORIZE_URL = "https://login.xero.com/identity/connect/authorize"
-TOKEN_URL = "https://identity.xero.com/connect/token"
+TOKEN_URL = "https://identity.xero.com/connect/token"  # nosec B105 - a public OAuth token endpoint URL, not a secret
 REVOKE_URL = "https://identity.xero.com/connect/revocation"
 CONNECTIONS_URL = "https://api.xero.com/connections"
 SCOPES = (

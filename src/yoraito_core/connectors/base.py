@@ -85,7 +85,7 @@ def ledger_months(store: SnapshotStore, tenant_id: str, transaction_ids: Iterabl
     placeholders = ",".join("?" for _ in ids)
     table = store.sql(
         tenant_id,
-        f"SELECT DISTINCT strftime(transaction_date, '%Y-%m') AS m FROM general_ledger "
+        f"SELECT DISTINCT strftime(transaction_date, '%Y-%m') AS m FROM general_ledger "  # nosec B608 - the ids are bound as ? parameters; only the placeholder count is formatted
         f"WHERE transaction_id IN ({placeholders})",
         ids,
     )

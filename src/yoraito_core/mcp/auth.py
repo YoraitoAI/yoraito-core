@@ -80,7 +80,8 @@ class JWKSVerifier(TokenVerifier):
         self._resolve = key_resolver or self._key
 
     def _key(self, token: str) -> Any:
-        assert self._client is not None
+        if self._client is None:  # a key_resolver was given, so this is never called; fail loudly if it is
+            raise RuntimeError("no JWKS client configured")
         return self._client.get_signing_key_from_jwt(token).key
 
     async def verify_token(self, token: str) -> AccessToken | None:

@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import json
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta

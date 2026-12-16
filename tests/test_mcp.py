@@ -151,6 +151,9 @@ def test_tool_names_without_dots(tmp_path):
 
 def test_boundary_says_numbers_come_from_tools():
     assert "must come from a tool result" in AI_BOUNDARY
+    # Tools without snapshots (a file comparison) must not lead the model to say "no snapshot id was returned".
+    assert "snapshot id when the tool returned one" in AI_BOUNDARY
+    assert "If a tool returns no snapshot id, do not mention one." in AI_BOUNDARY
 
 
 def test_serve_stdio_is_exported():
