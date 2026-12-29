@@ -90,6 +90,7 @@ import codecs
 import re
 import threading
 import time
+import unicodedata
 import xml.etree.ElementTree as ET  # nosec B405 - Tally responses are parsed only in tally/client.py, which refuses any DOCTYPE or ENTITY declaration first
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
@@ -301,6 +302,14 @@ def voucher_request(company: str, period_start: date, start: date, end: date,
     )
 
 
+def same_company(name: str) -> str:
+    """A company name with what people cannot see or type taken out: case, repeated and special spaces, and the
+    different dashes. Only for finding the open company a typed name means; TallyPrime is always sent its own name."""
+    text = unicodedata.normalize("NFKC", name)
+    text = "".join("-" if unicodedata.category(c) == "Pd" else c for c in text if unicodedata.category(c) != "Cf")
+    return " ".join(text.split()).casefold()
+
+
 def collection_objects(root: ET.Element, object_type: str) -> list[ET.Element]:
     """The objects of an exported collection: the children of ``COLLECTION``, or,
     if Tally wrapped them differently, the elements named after the type that are
@@ -427,6 +436,28 @@ class TallyClient:
         root = self.post(collection_request("Yoraito Companies", "Company",
                                             ("Name", "GUID", "BooksFrom", "StartingFrom", "CurrencyName")))
         return collection_objects(root, "Company")
+
+    def select_open_company(self) -> str:
+        """Make sure the configured company is open in TallyPrime, and use its name exactly as TallyPrime has it.
+
+        A name that differs only in case, spaces or the kind of dash finds its company. Anything else raises
+        :class:`TallyCompanyNotOpen` with the names that are open, before a request names a company TallyPrime does
+        not have."""
+        names = [(elem.get("NAME") or elem.findtext("NAME") or "").strip() for elem in self.companies()]
+        names = [name for name in names if name]
+        if self.company in names:
+            return self.company
+        found = [name for name in names if same_company(name) == same_company(self.company)]
+        if len(found) == 1:
+            self.company = found[0]
+            return self.company
+        if not names:
+            raise TallyCompanyNotOpen("TallyPrime is running but no company is open in it. Open the company in "
+                                      "TallyPrime (Company > Select) and try again.")
+        listed = "; ".join(f'"{name}"' for name in names)
+        raise TallyCompanyNotOpen(f'The company "{self.company}" is not open in TallyPrime. Open now: {listed}. Open '
+                                  "the company in TallyPrime, or copy the name exactly as it is shown here into the "
+                                  "Tally connection.")
 
     def collection(self, object_type: str, methods: Iterable[str], from_date: date | None = None,
                    to_date: date | None = None, child_of: str | None = None) -> list[ET.Element]:

@@ -19,7 +19,16 @@ from datetime import date
 from typing import Any
 
 from ...mcp import ToolAudit, audited
-from .client import DEFAULT_HOST, DEFAULT_PORT, INVENTORY_FIELDS, VOUCHER_FIELDS, TallyClient, collection_objects, collection_request
+from .client import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    INVENTORY_FIELDS,
+    VOUCHER_FIELDS,
+    TallyClient,
+    TallyError,
+    collection_objects,
+    collection_request,
+)
 from .imports import import_voucher, voucher_from
 from .inventory import batches, godowns, stock_items, voucher_items
 from .masters import name_of, parse_date, text, yes
@@ -65,8 +74,14 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
     read = ToolAnnotations(read_only_hint=True, open_world_hint=False)
     write = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
+    def opened(company: str | None) -> TallyClient:
+        """The client for a company that is open in TallyPrime; a wrong name stops here, with the open ones listed."""
+        client = client_for(company)
+        client.select_open_company()
+        return client
+
     @server.tool(name="tally_companies", annotations=read)
-    @audited(audit, "tally_companies")
+    @audited(audit, "tally_companies", (TallyError,))
     def tally_companies() -> dict[str, Any]:
         """The companies open in TallyPrime, with the date their books begin and their currency."""
         client = client_for(os.environ.get("YORAITO_TALLY_COMPANY") or "(any)")
@@ -78,35 +93,35 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
         return {"companies": out}
 
     @server.tool(name="tally_godowns", annotations=read)
-    @audited(audit, "tally_godowns")
+    @audited(audit, "tally_godowns", (TallyError,))
     def tally_godowns(company: str | None = None) -> dict[str, Any]:
         """The company's godowns (stock locations)."""
-        return {"godowns": godowns(client_for(company))}
+        return {"godowns": godowns(opened(company))}
 
     @server.tool(name="tally_stock_items", annotations=read)
-    @audited(audit, "tally_stock_items")
+    @audited(audit, "tally_stock_items", (TallyError,))
     def tally_stock_items(company: str | None = None) -> dict[str, Any]:
         """Every stock item: name, aliases (item codes), group, unit, whether it keeps batches and expiry, closing
         quantity and value (value positive for stock in hand)."""
-        return {"stock_items": stock_items(client_for(company))}
+        return {"stock_items": stock_items(opened(company))}
 
     @server.tool(name="tally_batches", annotations=read)
-    @audited(audit, "tally_batches")
+    @audited(audit, "tally_batches", (TallyError,))
     def tally_batches(items: list[str], company: str | None = None, in_stock_only: bool = False) -> dict[str, Any]:
         """The batches of the named stock items, one row per batch and godown, with closing quantity, value, expiry
         and manufacturing date. Items are named as tally_stock_items shows them; an unknown name is refused before
         TallyPrime is asked."""
-        return {"batches": batches(client_for(company), items, in_stock_only=in_stock_only)}
+        return {"batches": batches(opened(company), items, in_stock_only=in_stock_only)}
 
     @server.tool(name="tally_collection", annotations=read)
-    @audited(audit, "tally_collection")
+    @audited(audit, "tally_collection", (TallyError,))
     def tally_collection(object_type: str, fields: list[str], company: str | None = None) -> dict[str, Any]:
         """Masters of one type (Group, Ledger, VoucherType, Unit, CostCentre, CostCategory, Currency, StockGroup,
         StockCategory, StockItem, Godown) with the named fields, as TallyPrime writes them (field names upper-case)."""
         if object_type not in MASTERS:
             raise ValueError(f"{object_type!r} is not one of {', '.join(MASTERS)}. Use tally_batches or tally_vouchers for those.")
         clean = [field for field in dict.fromkeys(["Name", *fields]) if field.replace(".", "").isalnum()]
-        client = client_for(company)
+        client = opened(company)
         root = client.post(collection_request(f"Yoraito {object_type}", object_type, clean, client.company), client.company)
         records = []
         for elem in collection_objects(root, object_type):
@@ -118,7 +133,7 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
         return {"object_type": object_type, "records": records}
 
     @server.tool(name="tally_vouchers", annotations=read)
-    @audited(audit, "tally_vouchers")
+    @audited(audit, "tally_vouchers", (TallyError,))
     def tally_vouchers(start: str, end: str, company: str | None = None) -> dict[str, Any]:
         """The vouchers dated start..end (YYYY-MM-DD): type, number, reference, narration, whether optional or
         cancelled, ledger lines (debit-positive) and stock items (item, ledger, quantity, unit, rate, amount
@@ -127,7 +142,7 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
         if last < first:
             raise ValueError("end is before start")
         out = []
-        for elem in client_for(company).vouchers(first, last, fields=VOUCHER_FIELDS + INVENTORY_FIELDS):
+        for elem in opened(company).vouchers(first, last, fields=VOUCHER_FIELDS + INVENTORY_FIELDS):
             day = parse_date(text(elem, "DATE"))
             out.append({
                 "date": day.isoformat() if day else None,
@@ -145,14 +160,14 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
         return {"vouchers": out}
 
     @server.tool(name="tally_capabilities", annotations=read)
-    @audited(audit, "tally_capabilities")
+    @audited(audit, "tally_capabilities", (TallyError,))
     def tally_capabilities() -> dict[str, Any]:
         """What this connector can do, so a caller can refuse a request an older connector would get wrong instead of
         sending it: stock items on imported voucher lines, and stock items on vouchers read."""
         return {"import_voucher": {"items": True}, "vouchers": {"items": True}}
 
     @server.tool(name="tally_import_voucher", annotations=write)
-    @audited(audit, "tally_import_voucher")
+    @audited(audit, "tally_import_voucher", (TallyError,))
     def tally_import_voucher(voucher: dict[str, Any], company: str | None = None) -> dict[str, Any]:
         """Post one voucher into TallyPrime, as an optional voucher unless `optional` is false. Only after the user
         has approved this exact voucher. voucher: {date (YYYY-MM-DD), voucher_type, narration, reference?,
@@ -161,7 +176,7 @@ def add_tools(server, audit: ToolAudit, client_for: Callable[[str | None], Tally
         quantity?}]}]; they add up to the line, and batches to their item.
         Returns TallyPrime's counters and the voucher id; confirmed false means the reply did not say whether it was
         posted, so read the vouchers back before sending it again."""
-        return import_voucher(client_for(company), voucher_from(voucher))
+        return import_voucher(opened(company), voucher_from(voucher))
 
 
 def register(server, context) -> None:
@@ -181,7 +196,9 @@ def build_server(audit: ToolAudit | None = None):
 
 def main() -> None:
     """``yoraito-tally-mcp``: the tally_* tools over stdio, for a client that starts its own servers."""
-    build_server().run(transport="stdio")
+    from ...mcp import serve_stdio
+
+    serve_stdio(build_server())
 
 
 if __name__ == "__main__":

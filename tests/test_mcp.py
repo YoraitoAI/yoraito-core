@@ -160,3 +160,45 @@ def test_serve_stdio_is_exported():
     from yoraito_core.mcp import serve_stdio
 
     assert callable(serve_stdio)
+
+
+def test_serve_stdio_speaks_utf8_whatever_the_system_code_page_is(tmp_path):
+    # Windows gives a child process its code page; a rupee sign used to end the writer, and the caller waited for ever.
+    import json
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    program = tmp_path / "server.py"
+    program.write_text("from yoraito_core.mcp import create_server, serve_stdio\n"
+                       "server = create_server('t', 'test')\n"
+                       "@server.tool(name='echo')\n"
+                       "def echo(text: str) -> str:\n"
+                       "    return text + ' \\u20b9'\n"
+                       "serve_stdio(server)\n", encoding="utf-8")
+    messages = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                     "clientInfo": {"name": "t", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "\u0907\u0902 \u00e4"}}},
+    ]
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    process = subprocess.Popen([sys.executable, str(program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, env=env)
+    watchdog = threading.Timer(60, process.kill)
+    watchdog.start()
+    try:
+        for message in messages:
+            process.stdin.write((json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n").encode())
+        process.stdin.flush()
+        reply = {}
+        while reply.get("id") != 2:
+            line = process.stdout.readline()
+            assert line, "the server stopped or never answered"
+            reply = json.loads(line)
+    finally:
+        watchdog.cancel()
+        process.kill()
+        process.wait()
+    assert reply["result"]["content"][0]["text"] == "\u0907\u0902 \u00e4 \u20b9"

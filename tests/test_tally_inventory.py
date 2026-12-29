@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import httpx
 import pytest
 
-from yoraito_core.connectors.tally import TallyClient
+from yoraito_core.connectors.tally import TallyClient, TallyCompanyNotOpen
 from yoraito_core.connectors.tally.client import collection_request, tdl_string
 from yoraito_core.connectors.tally.imports import import_request, import_voucher, parse_reply, voucher_from
 from yoraito_core.connectors.tally.inventory import batches, godowns, parse_quantity, stock_items, voucher_items
@@ -79,15 +79,18 @@ REFUSED = ("<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>0</STATUS></HEADER><BO
 
 
 class Fake:
-    def __init__(self, import_reply: str = CREATED):
+    def __init__(self, import_reply: str = CREATED, companies: tuple[str, ...] = (COMPANY,)):
         self.requests: list[str] = []
         self.import_reply = import_reply
+        self.companies = envelope("".join(f'<COMPANY NAME="{name}"><NAME TYPE="String">{name}</NAME></COMPANY>' for name in companies))
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = request.content.decode("utf-16-le")
         self.requests.append(body)
         if "<TALLYREQUEST>Import</TALLYREQUEST><TYPE>Data</TYPE><ID>Vouchers</ID>" in body:
             answer = self.import_reply
+        elif "<TYPE>Company</TYPE>" in body:
+            answer = self.companies
         elif "<TYPE>Godown</TYPE>" in body:
             answer = GODOWNS
         elif "<TYPE>StockItem</TYPE>" in body:
@@ -281,3 +284,70 @@ def test_vouchers_tool_reads_stock_items_and_capabilities_say_so(tmp_path):
     assert vouchers[1]["items"][0]["batches"][1] == {"batch": "B2", "godown": "Domestic", "quantity": None, "amount": 30.0}
     assert "AllInventoryEntries.BatchAllocations.BatchName" in fake.requests[-1]
     assert server.tools["tally_capabilities"]() == {"import_voucher": {"items": True}, "vouchers": {"items": True}}
+
+
+def test_the_company_has_to_be_open_and_is_found_when_only_typing_differs():
+    # A company split by financial year keeps the split dates in its name.
+    open_name = "Test Traders - (from 1-Apr-23) - (from 1-Apr-24)"
+
+    def pick(typed: str, companies: tuple[str, ...]) -> str:
+        fake = Fake(companies=companies)
+        tally = TallyClient(typed, http=httpx.Client(transport=httpx.MockTransport(fake)))
+        chosen = tally.select_open_company()
+        assert len(fake.requests) == 1 and typed not in fake.requests[0]  # only the list of companies is asked for
+        return chosen
+
+    assert pick(open_name, (open_name, "Other")) == open_name
+    # Case, doubled and no-break spaces, and an en dash from a word processor.
+    assert pick("test traders \u2013 (from 1-Apr-23)  -\u00a0(from 1-Apr-24)", (open_name, "Other")) == open_name
+    with pytest.raises(TallyCompanyNotOpen, match=r'"Test Traders" is not open in TallyPrime. Open now: "Test Traders - \(from 1-Apr-23\)'):
+        pick("Test Traders", (open_name,))
+    with pytest.raises(TallyCompanyNotOpen, match="no company is open"):
+        pick("Test Traders", ())
+    # Two open companies that differ only in case: neither is guessed.
+    with pytest.raises(TallyCompanyNotOpen):
+        pick("TEST TRADERS", ("Test Traders", "test traders"))
+
+
+def test_tools_stop_before_reading_or_posting_to_a_company_that_is_not_open(tmp_path):
+    from yoraito_core.mcp import create_server
+
+    fake = Fake(companies=("Someone Else",))
+    server = create_server("t", "test")
+    add_tools(server, ToolAudit(tmp_path / "a.jsonl"), lambda company: client(fake))
+    calls = {"tally_godowns": {}, "tally_stock_items": {}, "tally_batches": {"items": ["Mask Size 5"]},
+             "tally_collection": {"object_type": "Ledger", "fields": ["Parent"]},
+             "tally_vouchers": {"start": "2026-11-01", "end": "2026-11-30"},
+             "tally_import_voucher": {"voucher": {"date": "2026-11-30", "voucher_type": "Journal", "narration": "x",
+                                                  "lines": [{"ledger": "A", "amount": 1}, {"ledger": "B", "amount": -1}]}}}
+    for name, arguments in calls.items():
+        with pytest.raises(Exception, match="is not open in TallyPrime"):
+            asyncio.run(server.call_tool(name, arguments))
+    assert all("<TYPE>Company</TYPE>" in body for body in fake.requests)
+    assert "Someone Else" in str(asyncio.run(server.call_tool("tally_companies", {})))
+
+
+def test_the_reason_reaches_the_caller_when_tallyprime_is_not_running(tmp_path):
+    from yoraito_core.mcp import create_server
+
+    def closed(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    server = create_server("t", "test")
+    add_tools(server, ToolAudit(tmp_path / "a.jsonl"),
+              lambda company: TallyClient(COMPANY, http=httpx.Client(transport=httpx.MockTransport(closed))))
+    for name in ("tally_companies", "tally_godowns"):
+        with pytest.raises(Exception, match="Check that TallyPrime is running"):
+            asyncio.run(server.call_tool(name, {}))
+
+
+def test_the_tools_do_not_load_snapshot_storage():
+    # The standalone build leaves DuckDB and PyArrow out; importing the tools must not need them.
+    import subprocess
+    import sys
+
+    code = ("import sys, yoraito_core.connectors.tally.mcp_pack as pack; pack.build_server(object());"
+            "print([m for m in ('duckdb', 'pyarrow') if m in sys.modules])")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.stdout.strip() == "[]", done.stderr
+    from yoraito_core.connectors.tally import TallyConnector, tenant_id_for  # noqa: F401 - still there when asked for

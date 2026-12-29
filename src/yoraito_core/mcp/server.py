@@ -36,7 +36,13 @@ def serve_stdio(server: MCPServer) -> None:
     response buffered until stdin closes, which looks like a hung MCP client.
     Passing explicit streams skips the diversion and works in a normal Python
     process and in a one-file build.
+
+    MCP messages are UTF-8. ``sys.stdin`` and ``sys.stdout`` use the system's
+    code page on Windows, where one character outside it (a rupee sign, a name
+    in another script) ended the writer and left the caller waiting for ever,
+    so the streams are opened again as UTF-8.
     """
+    import io
     import sys
 
     import anyio
@@ -47,8 +53,8 @@ def serve_stdio(server: MCPServer) -> None:
 
     async def run() -> None:
         async with stdio_server(
-            stdin=anyio.wrap_file(sys.stdin),
-            stdout=anyio.wrap_file(sys.stdout),
+            stdin=anyio.wrap_file(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")),
+            stdout=anyio.wrap_file(io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n")),
         ) as (read_stream, write_stream):
             await server._lowlevel_server.run(
                 read_stream,
@@ -115,9 +121,15 @@ def _summary(result) -> str:
     return type(result).__name__
 
 
-def audited(audit: ToolAudit, name: str) -> Callable[[Callable], Callable]:
+def audited(audit: ToolAudit, name: str,
+            expected: tuple[type[Exception], ...] = ()) -> Callable[[Callable], Callable]:
     """Log every call of the wrapped tool, make its result JSON-safe, and turn
-    daemon and validation errors into :class:`ToolError` messages for the AI."""
+    daemon and validation errors into :class:`ToolError` messages for the AI.
+
+    ``expected``: a source system's own error types whose messages are written
+    for the person. The MCP SDK sends the text of a ToolError and hides the text
+    of any other exception, so without this they would only read "Error
+    executing tool ..." and not why."""
     if not _TOOL_NAME.match(name):
         raise ValueError(f"tool name {name!r}: use letters, digits, '_' or '-' (max 64)")
 
@@ -132,7 +144,7 @@ def audited(audit: ToolAudit, name: str) -> Callable[[Callable], Callable]:
             except ToolError as exc:
                 audit.record(name, arguments, "error", started, error=str(exc))
                 raise
-            except (DaemonError, ValueError, TimeoutError, KeyError) as exc:
+            except (DaemonError, ValueError, TimeoutError, KeyError, *expected) as exc:
                 message = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
                 audit.record(name, arguments, "error", started, error=message)
                 raise ToolError(message) from None
